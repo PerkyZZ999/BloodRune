@@ -1,6 +1,6 @@
 # BloodRune architecture
 
-Follows the locked decisions in [DECISIONS.md](DECISIONS.md). Sections marked with a later slice describe the target, not the current code. S1 and S2 implement open, submit, next and close.
+Follows the locked decisions in [DECISIONS.md](DECISIONS.md). Sections marked with a later slice describe the target, not the current code. S1 to S3 implement all of it except the rows and progress of S4.
 
 ## One process, two threads
 
@@ -24,7 +24,7 @@ Blood owns the state and the loop. Rust owns every Rune object. Data is copied a
 
 Rune's default quit calls `_exit(0)`. The bridge must call `rune::orderly_exit()` before starting the loop, or Blood's cleanup never runs. It must also call `rune::ensure_el_hooks()`, because a static link drops the constructor that registers Rune's paint and accessibility hooks.
 
-## ABI v2
+## ABI
 
 | Operation family | Contract |
 |---|---|
@@ -32,7 +32,7 @@ Rune's default quit calls `_exit(0)`. The bridge must call `rune::orderly_exit()
 | Open and close | Generation-checked `u64` handles. Reject stale handles before lookup. Close is idempotent from the SDK's view and joins the UI thread. |
 | Submit view | Validate sizes, IDs, UTF-8 and opcodes synchronously, before applying. Keep the previous view on error. |
 | Next event | Blocks up to a timeout. Integer action IDs of the newest view, bounded queue. A short buffer returns the needed size without losing the event. Coalesce replaceable progress. Preserve activation and close order. |
-| Headless | Click, key, tree and PNG capture on the same session handle. |
+| Headless | Click, key, tree, audit and PNG capture on the same session handle. Requests run on the UI thread after all earlier views. Only PNG is limited to headless windows. |
 | Report failure | Explicit status plus caller-sized diagnostic text. |
 
 Use fixed-width fields, documented alignment and pointer-length pairs. Release memory in its allocating runtime. Check lengths before allocation. Keep Linux path bytes separate from display text.

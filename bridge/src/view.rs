@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rune::tok::{self, radius, type_};
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, Runtime, Tx, col, row, text};
 
 use crate::session::Signal;
 
@@ -187,10 +187,20 @@ fn element(node: &Node, theme: &tok::Theme) -> El {
     }
 }
 
+/// Accessibility problems on screen, one per line, such as a control without a name.
+pub fn audit<S: 'static>(runtime: &Runtime<S>) -> String {
+    let issues = runtime.a11y_audit();
+    let line = |issue: &rune::A11yIssue| {
+        let key = issue.key.as_deref().unwrap_or("no key");
+        format!("{} ({key}): {}\n", issue.role, issue.detail)
+    };
+    issues.iter().map(line).collect()
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods};
 
     /// Builds batches the way the Blood package does.
     #[derive(Default)]
@@ -301,6 +311,24 @@ pub mod tests {
         for part in ["Count: 0", "Add one", "button"] {
             assert!(tree.contains(part), "no {part} in {tree}");
         }
+    }
+
+    /// R-011 and W-022: the check has to notice a control nobody named.
+    #[test]
+    fn the_audit_passes_the_counter_and_fails_an_unnamed_control() {
+        assert_eq!(audit(&runtime(&counter())), "");
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let unnamed = |_: &(), _: &mut Cx<()>| {
+            let button = row().key("mystery").size(40.0, 40.0);
+            col().child(button.focusable(true).on_press(|_: &mut ()| {}))
+        };
+        let mut runtime = Runtime::new((), unnamed, (320.0, 200.0), env);
+        runtime.frame(0.0);
+        let problems = audit(&runtime);
+        assert!(problems.contains("button (mystery)"), "{problems:?}");
     }
 
     /// R-003 and W-006: rendering again must not stack another handler on the same button.

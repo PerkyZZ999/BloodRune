@@ -6,7 +6,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rune::{AppHandle, AppSpec};
+use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
+use rune::{App, AppHandle, AppSpec, FramePixels, KeyEvent, Runtime, Tx};
 
 use crate::view::{self, Actions, Ui, View};
 use crate::{Fallible, Status, panic_text};
@@ -66,8 +67,22 @@ impl Signal {
     }
 }
 
+/// Longest a request to the UI thread may take before it is reported as an error.
+const REPLY_LIMIT: Duration = Duration::from_secs(10);
+
+type Job<T> = Box<dyn FnOnce(&mut T) + Send>;
+
+/// How to reach the UI thread.
+enum Host {
+    Native(AppHandle<Ui>),
+    /// Dropping the sender ends the thread.
+    Headless(Mutex<Option<mpsc::Sender<Job<HeadlessStepper<Ui>>>>>),
+}
+
 pub struct Session {
-    app: AppHandle<Ui>,
+    host: Host,
+    /// The newest capture, until the caller has copied it.
+    captured: Mutex<Vec<u8>>,
     signal: Arc<Signal>,
     /// The buttons of the newest submitted view.
     actions: Mutex<Actions>,
@@ -134,7 +149,13 @@ fn insert(session: Arc<Session>) -> u64 {
     u64::from(slot.generation) << 32 | index as u64
 }
 
-pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Native,
+    Headless,
+}
+
+pub fn open(title: String, size: (f32, f32), mode: Mode) -> Fallible<u64> {
     let signal = Arc::new(Signal::default());
     let (send, receive) = mpsc::channel();
     let ui_signal = Arc::clone(&signal);
@@ -142,7 +163,11 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
         .name("bloodrune-ui".into())
         .spawn(move || {
             let result = catch_unwind(AssertUnwindSafe(|| {
-                run_window(title, size, &ui_signal, &send)
+                let app = app(title, size, &ui_signal);
+                match mode {
+                    Mode::Native => run_window(app, &send),
+                    Mode::Headless => run_headless(app, &send),
+                }
             }))
             .unwrap_or_else(|p| Err(format!("the UI thread panicked: {}", panic_text(&*p))));
             ui_signal.end(result);
@@ -153,7 +178,7 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
                 format!("cannot start the UI thread: {e}"),
             )
         })?;
-    let Ok(app) = receive.recv() else {
+    let Ok(host) = receive.recv() else {
         let _ = thread.join();
         let message = match lock(&signal.inbox).ending.take() {
             Some(Err(message)) => message,
@@ -162,24 +187,18 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
         return Err((Status::WindowFailed, message));
     };
     Ok(insert(Arc::new(Session {
-        app,
+        host,
+        captured: Mutex::default(),
         signal,
         actions: Mutex::default(),
         thread: Mutex::new(Some(thread)),
     })))
 }
 
-fn run_window(
-    title: String,
-    size: (f32, f32),
-    signal: &Arc<Signal>,
-    ready: &mpsc::Sender<AppHandle<Ui>>,
-) -> Result<(), String> {
+fn app(title: String, size: (f32, f32), signal: &Arc<Signal>) -> App<Ui> {
     // Rune registers its paint and accessibility hooks in an `.init_array` constructor. Nothing
     // refers to it, so linking this crate as a static archive drops it and windows stay blank.
     rune::ensure_el_hooks();
-    // Rune otherwise ends the whole process on quit, before the caller's cleanup.
-    rune::orderly_exit();
     // Rune's default minimum of 420 x 400 would override a smaller requested size.
     let spec = AppSpec {
         min_size: Some(size),
@@ -190,19 +209,81 @@ fn run_window(
         signal: Arc::clone(signal),
     };
     // Rune would otherwise parse the host program's own command line.
-    let app = spec.with_state(ui).args(Vec::<String>::new());
-    let _ = ready.send(app.handle());
+    spec.with_state(ui).args(Vec::<String>::new())
+}
+
+fn run_window(app: App<Ui>, ready: &mpsc::Sender<Host>) -> Result<(), String> {
+    // Rune otherwise ends the whole process on quit, before the caller's cleanup.
+    rune::orderly_exit();
+    let _ = ready.send(Host::Native(app.handle()));
     app.try_run()
+}
+
+fn run_headless(app: App<Ui>, ready: &mpsc::Sender<Host>) -> Result<(), String> {
+    let mut stepper = HeadlessStepper::new(app, HeadlessStepperConfig::default())?;
+    stepper.set_record_history(false);
+    let (send, jobs) = mpsc::channel::<Job<_>>();
+    let _ = ready.send(Host::Headless(Mutex::new(Some(send))));
+    for job in jobs {
+        job(&mut stepper);
+    }
+    stepper.finish()
+}
+
+/// What [`Session::capture`] can record.
+#[derive(Clone, Copy)]
+pub enum Capture {
+    /// The accessibility tree as JSON.
+    Tree,
+    /// The settled picture as a PNG file.
+    Png,
+    /// Accessibility problems, one per line; empty when there are none.
+    Audit,
+}
+
+fn not_found(message: impl Into<String>) -> (Status, String) {
+    (Status::NotFound, message.into())
+}
+
+/// One frame at 60 Hz, in seconds.
+const FRAME: f64 = 1.0 / 60.0;
+
+/// Draws until motion such as a focus ring has settled, so pictures are reproducible.
+fn png(stepper: &mut HeadlessStepper<Ui>) -> Result<Vec<u8>, String> {
+    for _ in 0..120 {
+        if stepper.step_frame()?.settled {
+            break;
+        }
+    }
+    let frame = stepper.read_rgba_buffer()?;
+    let pixels = FramePixels {
+        width: frame.width,
+        height: frame.height,
+        scale: 1.0,
+        rgba: frame.bytes.into(),
+    };
+    pixels.to_png().ok_or_else(|| "empty picture".into())
 }
 
 impl Session {
     pub fn submit(&self, view: View) {
         *lock(&self.actions) = view.actions;
-        self.app.update_if(move |ui, _| {
+        let apply = move |ui: &mut Ui, _: &mut Tx| {
             let changed = ui.nodes != view.nodes;
             ui.nodes = view.nodes;
             changed
-        });
+        };
+        match &self.host {
+            Host::Native(app) => app.update_if(apply),
+            Host::Headless(jobs) => {
+                if let Some(jobs) = &*lock(jobs) {
+                    let _ = jobs.send(Box::new(|stepper| {
+                        stepper.runtime_mut().update_if(apply);
+                        stepper.runtime_mut().frame(0.0);
+                    }));
+                }
+            }
+        }
     }
 
     /// Presses come before the end of the window, in the order they happened. A press names its
@@ -235,9 +316,115 @@ impl Session {
         }
     }
 
+    /// Runs `work` on the UI thread, after every view submitted so far, and waits for its result.
+    fn on_runtime<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Runtime<Ui>) -> R + Send + 'static,
+    ) -> Fallible<R> {
+        let (reply, answer) = mpsc::channel();
+        let run = move |runtime: &mut Runtime<Ui>| {
+            let _ = reply.send(work(runtime));
+        };
+        match &self.host {
+            Host::Native(app) => app.inspect(run),
+            Host::Headless(_) => self.on_stepper(|stepper| run(stepper.runtime_mut()))?,
+        }
+        self.answer(&answer)
+    }
+
+    fn on_stepper<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut HeadlessStepper<Ui>) -> R + Send + 'static,
+    ) -> Fallible<R> {
+        let Host::Headless(jobs) = &self.host else {
+            let message = "only a headless window can record its picture";
+            return Err((Status::InvalidArgument, message.into()));
+        };
+        let (reply, answer) = mpsc::channel();
+        if let Some(jobs) = &*lock(jobs) {
+            let _ = jobs.send(Box::new(move |stepper| {
+                let _ = reply.send(work(stepper));
+            }));
+        }
+        self.answer(&answer)
+    }
+
+    fn answer<R>(&self, answer: &mpsc::Receiver<R>) -> Fallible<R> {
+        let start = Instant::now();
+        loop {
+            match answer.recv_timeout(Duration::from_millis(20)) {
+                Ok(result) => return Ok(result),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if lock(&self.signal.inbox).ending.is_none() && start.elapsed() < REPLY_LIMIT {
+                        continue;
+                    }
+                }
+            }
+            return Err((Status::WindowFailed, "the window did not answer".into()));
+        }
+    }
+
+    /// Clicks the middle of the element with `key` through Rune's hit testing, so a covered or
+    /// hidden element is an error. The resulting events are queued when this returns.
+    pub fn click(&self, key: String) -> Fallible<()> {
+        self.on_runtime(move |runtime| {
+            runtime
+                .try_click(&key)
+                .map_err(|e| not_found(format!("cannot click '{key}': {e}")))
+        })?
+    }
+
+    pub fn keys(&self, keys: Vec<KeyEvent>) -> Fallible<()> {
+        self.on_runtime(move |runtime| {
+            for key in keys {
+                runtime.key(key);
+                runtime.frame(FRAME);
+            }
+        })
+    }
+
+    /// Records `what` and returns its size in bytes. Read it with [`Self::take_captured`].
+    pub fn capture(&self, what: Capture) -> Fallible<usize> {
+        let bytes = match what {
+            Capture::Tree => self.on_runtime(|runtime| {
+                runtime.frame(0.0);
+                runtime.accessibility_json().to_string().into_bytes()
+            })?,
+            Capture::Audit => self.on_runtime(|runtime| {
+                runtime.frame(0.0);
+                view::audit(runtime).into_bytes()
+            })?,
+            Capture::Png => self
+                .on_stepper(png)?
+                .map_err(|e| (Status::WindowFailed, format!("cannot draw the window: {e}")))?,
+        };
+        let len = bytes.len();
+        *lock(&self.captured) = bytes;
+        Ok(len)
+    }
+
+    /// Copies the newest capture into `out` if it fits exactly, and drops it.
+    pub fn take_captured(&self, out: &mut [u8]) -> Fallible<()> {
+        let mut captured = lock(&self.captured);
+        if captured.len() != out.len() {
+            let message = format!(
+                "the capture has {} bytes, not {}",
+                captured.len(),
+                out.len()
+            );
+            return Err((Status::InvalidArgument, message));
+        }
+        out.copy_from_slice(&std::mem::take(&mut *captured));
+        Ok(())
+    }
+
     pub fn close(&self) {
         self.signal.cancel();
-        self.app.quit();
+        match &self.host {
+            Host::Native(app) => app.quit(),
+            Host::Headless(jobs) => drop(lock(jobs).take()),
+        }
         if let Some(thread) = lock(&self.thread).take() {
             // `run_window` catches panics, so joining only fails if that guarantee is broken.
             let _ = thread.join();
@@ -260,15 +447,10 @@ mod tests {
         line.split_whitespace().nth(1).unwrap().parse().unwrap()
     }
 
-    /// Clicks `key` once the window shows it, through Rune's own hit testing.
-    fn click(session: &Session, key: &'static str) {
-        let (done, wait) = mpsc::channel();
+    /// Clicks `key` once the window shows it.
+    fn click(session: &Session, key: &str) {
         for _ in 0..500 {
-            let done = done.clone();
-            session.app.inspect(move |runtime| {
-                let _ = done.send(runtime.try_click(key).is_ok());
-            });
-            if wait.recv_timeout(Duration::from_secs(5)).unwrap() {
+            if session.click(key.into()).is_ok() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -284,11 +466,14 @@ mod tests {
         let limit = Some(Duration::from_secs(5));
         let mut old = Vec::new();
         for cycle in 1..=100u32 {
-            let handle = open("BloodRune cycles".into(), (320.0, 200.0)).unwrap();
+            let handle = open("BloodRune cycles".into(), (320.0, 200.0), Mode::Native).unwrap();
             let session = get(handle).unwrap();
             session.submit(decode(Batch::default().button("go", "Go")));
             let start = Instant::now();
-            while session.app.gpu_adapter_info().is_none() {
+            let Host::Native(app) = &session.host else {
+                unreachable!()
+            };
+            while app.gpu_adapter_info().is_none() {
                 assert!(
                     start.elapsed() < Duration::from_secs(5),
                     "no GPU in cycle {cycle}"

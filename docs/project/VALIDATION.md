@@ -12,7 +12,8 @@ Host for V-01 to V-13: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma o
 | 2026-12-28 | Spec, decision lock | Pass. Owner approved the MVP boundary and D-001 to D-006, with MIT |
 | 2026-12-28 | Architecture | Pass. [ARCHITECTURE.md](ARCHITECTURE.md) follows the locks, slices are in the roadmap |
 | 2026-12-28 | Slice S1 | Pass for R-001, R-002, R-009 and R-010, on the evidence below |
-| 2026-12-28 | Slice S2 | Pass for R-004. R-003 passes with input sent through the compositor; the manual check with physical devices is open (W-023) |
+| 2026-12-28 | Slice S2 | Pass for R-004 and R-003, including the owner's manual check |
+| 2026-12-28 | Slice S3 | Pass for R-005 and R-011, on the evidence below |
 
 ## Discovery evidence, 2026-12-28
 
@@ -84,6 +85,7 @@ Main PC. The owner was playing a game during most of this, so times are rough. "
 | V-20 | 100 windows, each with a bound GPU, closed with a press still unread (same suite, Rust test) | Passed in about 4 s. The press reached neither the closed handle nor the next window, and old handles stay stale. With cancellation removed the test fails in cycle 1 |
 | V-21 | Memory over 600 of those cycles | 73 MB at cycle 1, 109 MB at cycle 100, 102 to 109 MB from there to cycle 600. Bounded |
 | V-22 | View encodings, 3,000 buttons, best of 2,000 or more runs, equal validation | Binary 25 us to encode in Blood and 450 to 530 us to decode in Rust, 95 kB. JSON 119 us and about 750 to 790 us, 158 kB. A 4-item view is below 1 us either way. Binary stays |
+| V-23 | Owner used the counter on the real desktop, Arc B580 | "It worked perfectly fine". Exit 0 (W-023) |
 
 ### Found in S2
 
@@ -92,5 +94,21 @@ Main PC. The owner was playing a game during most of this, so times are rough. "
 
 ### Not covered by S2
 
-- A physical mouse and keyboard (W-023). Touch, X11, NVIDIA and other compositors.
+- Touch, X11, NVIDIA and other compositors.
 - Clicking and pressing keys from a Blood test, which needs the headless API of S3.
+
+## Slice S3 evidence, 2026-12-28
+
+Main PC, headless on the Arc B580 unless noted. ABI 3.
+
+| ID | Check | Observed |
+|---|---|---|
+| V-24 | `examples/counter/main_tests.blood` through `blood test` | A click and Enter count from 0 to 2 in the tree and in Blood's state. The same script reports failure when `update` ignores the messages (W-010). Pictures differ between 0 and 1 |
+| V-25 | The same tests without `DISPLAY` and `WAYLAND_DISPLAY` | Passed. No display server is needed |
+| V-26 | Accessibility audit | Empty for the counter. Reports a pressable element without a name (W-022). The bridge already refuses a button without a label |
+| V-27 | Regression: 13 Rust and 9 Blood tests, lints, `tests/interop/run.sh` on virtual KWin | All passed |
+
+### Not covered by S3
+
+- A machine without any GPU. Headless pictures need a Vulkan adapter, a software one included.
+- Byte-identical pictures across different GPUs or drivers. Compare trees there instead.

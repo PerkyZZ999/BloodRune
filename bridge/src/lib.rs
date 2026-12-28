@@ -14,11 +14,12 @@ use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use session::Next;
+use rune::{Key, KeyEvent, Mods};
+use session::{Capture, Mode, Next};
 
 /// Bump on any change to an exported signature, status value or view encoding. The Blood package
 /// declares the version it was written for and [`bloodrune_open`] refuses any other.
-const ABI_VERSION: u32 = 2;
+const ABI_VERSION: u32 = 3;
 
 /// Timeout value for [`bloodrune_next`] that waits until something happens.
 const WAIT_FOREVER: u32 = u32::MAX;
@@ -36,6 +37,7 @@ enum Status {
     InvalidView = -4,
     WindowFailed = -5,
     Panicked = -6,
+    NotFound = -7,
 }
 
 type Fallible<T> = Result<T, (Status, String)>;
@@ -101,7 +103,18 @@ pub unsafe extern "C" fn bloodrune_last_error(out: *mut u8, cap: usize) -> u64 {
     })
 }
 
-/// Opens a native window and writes its handle to `out`. The version check happens before any
+/// Reads a UTF-8 argument.
+///
+/// # Safety
+/// As for [`bytes`].
+unsafe fn string(what: &str, ptr: *const u8, len: usize) -> Fallible<String> {
+    // SAFETY: forwarded from this function's contract.
+    let bytes = unsafe { bytes(ptr, len)? };
+    String::from_utf8(bytes.to_vec())
+        .map_err(|e| (Status::InvalidArgument, format!("{what} is not UTF-8: {e}")))
+}
+
+/// Opens a window, on the desktop for `mode` 0 or headless for 1, and writes its handle to `out`. The version check happens before any
 /// thread, device or window exists. A window that cannot be created is reported by
 /// [`bloodrune_next`].
 ///
@@ -110,6 +123,7 @@ pub unsafe extern "C" fn bloodrune_last_error(out: *mut u8, cap: usize) -> u64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bloodrune_open(
     abi: u32,
+    mode: u32,
     title: *const u8,
     title_len: usize,
     width: f32,
@@ -129,20 +143,20 @@ pub unsafe extern "C" fn bloodrune_open(
         if out.is_null() {
             return Err((Status::InvalidArgument, "null handle output".into()));
         }
+        let mode = match mode {
+            0 => Mode::Native,
+            1 => Mode::Headless,
+            _ => return Err((Status::InvalidArgument, format!("unknown mode {mode}"))),
+        };
         // SAFETY: forwarded from this function's contract.
-        let title = std::str::from_utf8(unsafe { bytes(title, title_len)? }).map_err(|e| {
-            (
-                Status::InvalidArgument,
-                format!("window title is not UTF-8: {e}"),
-            )
-        })?;
+        let title = unsafe { string("window title", title, title_len)? };
         if !(width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0) {
             return Err((
                 Status::InvalidArgument,
                 format!("invalid window size {width} x {height}"),
             ));
         }
-        let handle = session::open(title.to_owned(), (width, height))?;
+        let handle = session::open(title, (width, height), mode)?;
         // SAFETY: checked non-null above; the caller guarantees it is writable.
         unsafe { out.write(handle) };
         Ok(Status::Ok)
@@ -192,6 +206,113 @@ pub unsafe extern "C" fn bloodrune_next(handle: u64, timeout_ms: u32, action: *m
     })
 }
 
+/// Clicks the element with the given key, as a user would. Its events are queued on return.
+///
+/// # Safety
+/// `key` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bloodrune_click(handle: u64, key: *const u8, len: usize) -> i32 {
+    export(|| {
+        let session = session::get(handle)?;
+        // SAFETY: forwarded from this function's contract.
+        session.click(unsafe { string("key", key, len)? })?;
+        Ok(Status::Ok)
+    })
+}
+
+/// Presses the named key, or types `text` when `named` is 0.
+///
+/// # Safety
+/// `text` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bloodrune_keys(
+    handle: u64,
+    named: u32,
+    text: *const u8,
+    len: usize,
+) -> i32 {
+    export(|| {
+        let session = session::get(handle)?;
+        // SAFETY: forwarded from this function's contract.
+        let text = unsafe { string("text", text, len)? };
+        let plain = |key| KeyEvent {
+            key,
+            mods: Mods::default(),
+        };
+        let keys = if named == 0 {
+            let typed = text.chars().map(|c| plain(Key::Text(c.into())));
+            typed.collect()
+        } else {
+            let mut event = plain(match text.as_str() {
+                "Enter" => Key::Enter,
+                "Space" => Key::Text(" ".into()),
+                "Tab" | "BackTab" => Key::Tab,
+                "Escape" => Key::Escape,
+                "Backspace" => Key::Backspace,
+                "Up" => Key::Up,
+                "Down" => Key::Down,
+                "Home" => Key::Home,
+                "End" => Key::End,
+                "PageUp" => Key::PageUp,
+                "PageDown" => Key::PageDown,
+                _ => return Err((Status::InvalidArgument, format!("unknown key '{text}'"))),
+            });
+            event.mods.shift = text == "BackTab";
+            vec![event]
+        };
+        session.keys(keys)?;
+        Ok(Status::Ok)
+    })
+}
+
+/// Records the accessibility tree as JSON (`what` 1), the picture as PNG (2, headless only) or
+/// accessibility problems as lines of text (3), and writes the size in bytes to `len`. Copy the
+/// result with [`bloodrune_captured`].
+///
+/// # Safety
+/// `len` must point to a writable `u64`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bloodrune_capture(handle: u64, what: u32, len: *mut u64) -> i32 {
+    export(|| {
+        let session = session::get(handle)?;
+        let what = match what {
+            1 => Capture::Tree,
+            2 => Capture::Png,
+            3 => Capture::Audit,
+            _ => return Err((Status::InvalidArgument, format!("unknown capture {what}"))),
+        };
+        if len.is_null() {
+            return Err((Status::InvalidArgument, "null length output".into()));
+        }
+        let size = session.capture(what)? as u64;
+        // SAFETY: checked non-null above; the caller guarantees it is writable.
+        unsafe { len.write(size) };
+        Ok(Status::Ok)
+    })
+}
+
+/// Copies the newest capture into `out`, which must have exactly the size it reported.
+///
+/// # Safety
+/// `out` must point to `len` writable bytes that nothing else uses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bloodrune_captured(handle: u64, out: *mut u8, len: usize) -> i32 {
+    export(|| {
+        let session = session::get(handle)?;
+        let out = if len == 0 {
+            &mut []
+        } else if out.is_null() || len > isize::MAX as usize {
+            let message = format!("invalid buffer of {len} bytes");
+            return Err((Status::InvalidArgument, message));
+        } else {
+            // SAFETY: non-null and within bounds; the caller guarantees the rest.
+            unsafe { std::slice::from_raw_parts_mut(out, len) }
+        };
+        session.take_captured(out)?;
+        Ok(Status::Ok)
+    })
+}
+
 /// Closes the window if it is still open, waits for its UI thread and retires the handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bloodrune_close(handle: u64) -> i32 {
@@ -213,8 +334,17 @@ mod tests {
 
     fn open(abi: u32, title: &[u8], width: f32) -> (i32, u64) {
         let mut handle = 0;
-        let status =
-            unsafe { bloodrune_open(abi, title.as_ptr(), title.len(), width, 100.0, &mut handle) };
+        let status = unsafe {
+            bloodrune_open(
+                abi,
+                1,
+                title.as_ptr(),
+                title.len(),
+                width,
+                100.0,
+                &mut handle,
+            )
+        };
         (status, handle)
     }
 
@@ -223,7 +353,7 @@ mod tests {
         let (status, handle) = open(ABI_VERSION + 1, b"title", 100.0);
         assert_eq!((status, handle), (Status::AbiMismatch as i32, 0));
         assert!(
-            last_error().contains("expects bridge ABI 3"),
+            last_error().contains("expects bridge ABI 4"),
             "{}",
             last_error()
         );
@@ -243,7 +373,7 @@ mod tests {
             );
         }
         let status =
-            unsafe { bloodrune_open(ABI_VERSION, std::ptr::null(), 4, 100.0, 100.0, &mut 0) };
+            unsafe { bloodrune_open(ABI_VERSION, 1, std::ptr::null(), 4, 100.0, 100.0, &mut 0) };
         assert_eq!(status, Status::InvalidArgument as i32);
     }
 
@@ -252,6 +382,16 @@ mod tests {
         for handle in [0, 7, u64::MAX] {
             assert_eq!(unsafe { bloodrune_submit(handle, std::ptr::null(), 0) }, -2);
             assert_eq!(unsafe { bloodrune_next(handle, 0, &mut 0) }, -2);
+            assert_eq!(unsafe { bloodrune_click(handle, std::ptr::null(), 0) }, -2);
+            assert_eq!(
+                unsafe { bloodrune_keys(handle, 0, std::ptr::null(), 0) },
+                -2
+            );
+            assert_eq!(unsafe { bloodrune_capture(handle, 1, &mut 0) }, -2);
+            assert_eq!(
+                unsafe { bloodrune_captured(handle, std::ptr::null_mut(), 0) },
+                -2
+            );
             assert_eq!(bloodrune_close(handle), -2);
         }
     }

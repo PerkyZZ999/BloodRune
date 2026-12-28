@@ -42,7 +42,7 @@ fn trap_in_view() needs { bloodrune.Bridge } fails { bloodrune.Error } {
 /// Asks the bridge for an ABI it does not have.
 fn wrong_abi() -> u8 needs { bloodrune.Bridge } {
     let out = bloodrune.HandleOut {}
-    if bloodrune.Bridge.open(999, TITLE, 320.0, 200.0, mut out) == -1 { CHOSEN } else { 1 }
+    if bloodrune.Bridge.open(999, 0, TITLE, 320.0, 200.0, mut out) == -1 { CHOSEN } else { 1 }
 }
 
 pub fn main() -> u8 {

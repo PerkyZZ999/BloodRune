@@ -1,16 +1,20 @@
 namespace bloodrune
 
 /// The bridge ABI this package was written for; `bloodrune_open` refuses any other.
-priv const ABI_VERSION: u32 = 2
+priv const ABI_VERSION: u32 = 3
 
 /// `Bridge.next` timeout that waits until something happens.
 priv const WAIT_FOREVER: u32 = 0xffffffff
 
 /// The linked Rune bridge. Programs provide it in `main`, and only this package calls it.
 pub extern service Bridge {
-    fn open(abi: u32, title: [u8], width: f32, height: f32, mut out: HandleOut) -> i32 = "bloodrune_open"
+    fn open(abi: u32, mode: u32, title: [u8], width: f32, height: f32, mut out: HandleOut) -> i32 = "bloodrune_open"
     fn submit(handle: u64, batch: [u8]) -> i32 = "bloodrune_submit"
     fn next(handle: u64, timeout_ms: u32, mut out: ActionOut) -> i32 = "bloodrune_next"
+    fn click(handle: u64, key: [u8]) -> i32 = "bloodrune_click"
+    fn keys(handle: u64, named: u32, text: [u8]) -> i32 = "bloodrune_keys"
+    fn capture(handle: u64, what: u32, mut out: SizeOut) -> i32 = "bloodrune_capture"
+    fn captured(handle: u64, mut out: [u8]) -> i32 = "bloodrune_captured"
     fn close(handle: u64) -> i32 = "bloodrune_close"
     fn last_error(mut out: [u8]) -> u64 = "bloodrune_last_error"
 }
@@ -18,6 +22,8 @@ pub extern service Bridge {
 @repr(C) @derive(Copy) pub struct HandleOut { pub handle: u64 = 0 }
 
 @repr(C) @derive(Copy) pub struct ActionOut { pub action: u32 = 0 }
+
+@repr(C) @derive(Copy) pub struct SizeOut { pub size: u64 = 0 }
 
 @derive(Copy, Eq, Show)
 pub enum ErrorKind {
@@ -27,6 +33,8 @@ pub enum ErrorKind {
     Invalid
     /// Rune could not create or keep the window.
     Window
+    /// Nothing on screen has the key, or it cannot be clicked there.
+    NotFound
     /// The bridge failed internally.
     Internal
 }
@@ -41,6 +49,7 @@ priv fn check(status: i32) -> i32 needs { Bridge } fails { Error } {
         -1 => ErrorKind.AbiMismatch
         -3 | -4 => ErrorKind.Invalid
         -5 => ErrorKind.Window
+        -7 => ErrorKind.NotFound
         _ => ErrorKind.Internal
     }
     fail Error { kind, message: last_error() }

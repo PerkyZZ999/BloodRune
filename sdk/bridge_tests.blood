@@ -3,10 +3,10 @@ namespace bloodrune
 test "a bridge with another ABI is refused with a readable error" {
     provide { Bridge } {
         let out = HandleOut {}
-        let refused = try { let _ = check(Bridge.open(ABI_VERSION + 1, "title", 320.0, 200.0, mut out))?; "" } catch {
+        let refused = try { let _ = check(Bridge.open(ABI_VERSION + 1, HEADLESS, "title", 320.0, 200.0, mut out))?; "" } catch {
             e => { assert e.kind == ErrorKind.AbiMismatch; e.message.clone() }
         }
-        assert refused.contains("expects bridge ABI 3")
+        assert refused.contains("expects bridge ABI 4")
         assert out.handle == 0
     }
 }

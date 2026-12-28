@@ -34,12 +34,3 @@ pub fn main() -> u8 {
         }
     }
 }
-
-test "messages change the count" {
-    let c = Counter {}
-    update(mut c, Msg.Add)
-    update(mut c, Msg.Add)
-    assert c.count == 2
-    update(mut c, Msg.Reset)
-    assert c.count == 0
-}

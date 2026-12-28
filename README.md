@@ -2,7 +2,7 @@
 
 Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 
-**Status: early development, Linux only.** A Blood program can open a native Rune window with text and buttons, and react to clicks and the keyboard. Headless testing is next. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
+**Status: early development, Linux only.** A Blood program can open a native Rune window with text and buttons, and react to clicks and the keyboard. Tests can drive the same program without a display. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
 
 ```blood
 fn view(c: Counter, mut v: bloodrune.View<Msg>) {
@@ -30,7 +30,20 @@ scripts/setup.sh
 .work/toolchain/blood-0.0.25/blood run counter.main
 ```
 
-Tests:
+Test your own program the way the [counter tests](examples/counter/main_tests.blood) do, with no display server:
+
+```blood
+let w: bloodrune.Window<Msg> = bloodrune.Window.headless(360.0, 200.0)?
+defer bloodrune.Window.close(move w)
+w.pump(mut state, view, update)?
+w.click("add")?
+w.pump(mut state, view, update)?
+assert w.tree()?.contains("Count: 1")
+```
+
+`w.press`, `w.type_text`, `w.png` and `w.audit` work the same way.
+
+This repository's tests:
 
 ```bash
 .work/toolchain/blood-0.0.25/blood test

@@ -1,0 +1,66 @@
+namespace counter
+
+/// Clicks "Add one", then presses it with the keyboard, and returns whether the label followed.
+priv fn counts_to_two(update: (mut Counter, move Msg) -> ()) -> bool needs { bloodrune.Bridge } fails { bloodrune.Error } {
+    let c = Counter {}
+    let w: bloodrune.Window<Msg> = bloodrune.Window.headless(360.0, 200.0)?
+    defer bloodrune.Window.close(move w)
+    w.pump(mut c, view, update)?
+    let before = w.tree()?.contains("Count: 0")
+    w.click("add")?
+    w.pump(mut c, view, update)?
+    w.press(bloodrune.Key.Enter)?
+    w.pump(mut c, view, update)?
+    before && w.tree()?.contains("Count: 2") && c.count == 2
+}
+
+test "a click and a key press count to two" {
+    provide { bloodrune.Bridge } { assert counts_to_two(update)? }
+}
+
+test "the same script fails when the action is disconnected" {
+    provide { bloodrune.Bridge } { assert !counts_to_two({ mut _: Counter, move _: Msg => {} })? }
+}
+
+test "pictures follow the state and repeat exactly" {
+    provide { bloodrune.Bridge } {
+        let c = Counter {}
+        let w: bloodrune.Window<Msg> = bloodrune.Window.headless(360.0, 200.0)?
+        defer bloodrune.Window.close(move w)
+        w.pump(mut c, view, update)?
+        let zero = w.png()?
+        assert zero.len() > 1000 && zero.view_of()[1..4] == b"PNG"
+        w.click("add")?
+        w.pump(mut c, view, update)?
+        assert w.png()? != zero
+        w.click("reset")?
+        w.pump(mut c, view, update)?
+        assert w.tree()?.contains("Count: 0")
+    }
+}
+
+test "every key has a name the bridge knows" {
+    provide { bloodrune.Bridge } {
+        let w: bloodrune.Window<Msg> = bloodrune.Window.headless(360.0, 200.0)?
+        defer bloodrune.Window.close(move w)
+        for key in [bloodrune.Key.Enter, .Space, .Tab, .BackTab, .Escape, .Backspace, .Up, .Down, .Home, .End, .PageUp, .PageDown] {
+            w.press(key)?
+        }
+        assert w.wait(0)? is .TimedOut
+    }
+}
+
+test "every control has a name" {
+    provide { bloodrune.Bridge } {
+        let c = Counter {}
+        let w: bloodrune.Window<Msg> = bloodrune.Window.headless(360.0, 200.0)?
+        defer bloodrune.Window.close(move w)
+        w.pump(mut c, view, update)?
+        assert w.audit()? == ""
+        // The SDK does not let one through either.
+        let kind = try { w.show({ mut v => v.button("x", " ", Msg.Add) })?; bloodrune.ErrorKind.Internal } catch { e => e.kind }
+        assert kind == bloodrune.ErrorKind.Invalid
+        let missing = try { w.click("x")?; bloodrune.ErrorKind.Internal } catch { e => e.kind }
+        assert missing == bloodrune.ErrorKind.NotFound
+    }
+}

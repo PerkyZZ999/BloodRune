@@ -1,0 +1,45 @@
+/// Driving and inspecting a window from a test or script.
+namespace bloodrune
+
+@derive(Copy, Eq, Show)
+pub enum Key { Enter, Space, Tab, BackTab, Escape, Backspace, Up, Down, Home, End, PageUp, PageDown }
+
+/// Click the middle of the element with `key`, as a user would. Fails with `NotFound` when it is
+/// missing, covered or scrolled away. The message is waiting when this returns.
+pub fn Window.click<Msg>(w: Window<Msg>, key: str) needs { Bridge } fails { Error } {
+    let _ = check(Bridge.click(w.handle, key))?
+}
+
+/// Press and release `key`.
+pub fn Window.press<Msg>(w: Window<Msg>, key: Key) needs { Bridge } fails { Error } {
+    let shown = std.text.show(key)
+    // Shown as "Key.Enter"; the bridge knows it as "Enter".
+    let name: view str = shown["Key.".len()..]
+    let _ = check(Bridge.keys(w.handle, 1, name))?
+}
+
+/// Type `text` into the focused element.
+pub fn Window.type_text<Msg>(w: Window<Msg>, text: str) needs { Bridge } fails { Error } {
+    let _ = check(Bridge.keys(w.handle, 0, text))?
+}
+
+/// The accessibility tree as JSON: every role, name and value on screen.
+pub fn Window.tree<Msg>(w: Window<Msg>) -> str needs { Bridge } fails { Error } {
+    std.text.from_utf8_lossy(capture(w.handle, 1)?)
+}
+
+/// The picture as a PNG file, once motion has settled. Headless windows only.
+pub fn Window.png<Msg>(w: Window<Msg>) -> Vec<u8> needs { Bridge } fails { Error } { capture(w.handle, 2)? }
+
+/// Accessibility problems, one per line, such as a control without a name. Empty when all is well.
+pub fn Window.audit<Msg>(w: Window<Msg>) -> str needs { Bridge } fails { Error } {
+    std.text.from_utf8_lossy(capture(w.handle, 3)?)
+}
+
+priv fn capture(handle: u64, what: u32) -> Vec<u8> needs { Bridge } fails { Error } {
+    let out = SizeOut {}
+    let _ = check(Bridge.capture(handle, what, mut out))?
+    let bytes: Vec<u8> = Vec.filled(out.size, 0)
+    let _ = check(Bridge.captured(handle, mut bytes.items.slice_mut(0, out.size)))?
+    bytes
+}
