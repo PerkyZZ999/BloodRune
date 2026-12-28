@@ -15,6 +15,10 @@ crate-type = ["staticlib", "rlib"]
 # D-004: move this pin only together with the Blood pin, and rerun the interop suite.
 rune = { git = "https://github.com/anomalyco/rune", rev = "7aa7e21baf3abe8b09524253974e731733eda5f4" }
 
+[features]
+# Per-frame timings in the file named by RUNE_FRAME_LOG. Only bench/run.sh turns this on.
+frame-profile = ["rune/frame-profile"]
+
 [workspace]
 
 [lints.rust]

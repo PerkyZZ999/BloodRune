@@ -1,7 +1,7 @@
 # BloodRune state
 
 - **Profile:** product (reusable public SDK; ABI and API shapes are costly to reverse)
-- **Phase:** 6, implementation. S1 to S4 complete, S5 next.
+- **Phase:** 6 complete, S1 to S5 done. Phase 7, release readiness, is next and needs the owner.
 - **Goal:** Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 - **Decisions:** D-001 to D-006 locked by the owner on 2026-12-28, license MIT.
 - **Working now:** a Blood program shows labels, buttons, rows and columns, and gets typed messages from clicks and the keyboard. Lists of 100,000 entries, text fields, themes, progress and messages from worker threads work too. Tests drive the same program headlessly with clicks and keys, and read its tree, picture and accessibility audit.
@@ -27,4 +27,4 @@ Owner permissions so far: necessary downloads for this project need no separate 
 
 ## Next action
 
-S3 to S5 are approved to run in order without further questions, with a commit after each (owner, 2026-12-28). Start W-015: paired Rune and BloodRune scenarios for the measurements.
+Release gate, for the owner to decide: push and merge `s2-counter` to `main`, whether to tag a first release candidate, and whether to report the upstream problems. Nothing is pushed, tagged or published yet.

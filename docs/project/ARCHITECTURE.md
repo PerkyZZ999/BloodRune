@@ -49,9 +49,9 @@ Use fixed-width fields, documented alignment and pointer-length pairs. Release m
 
 - `bridge/` owns Rust exports, the UI thread, the node store and Rune adapters. It builds a static archive.
 - `sdk/` is the Blood package `bloodrune`: public types, the run loop and internal foreign declarations. The build recipe places the archive in its ignored `vendor/lib/`.
-- `examples/` holds standalone counter and archive-list consumers.
+- `examples/` holds the standalone window, counter and archive consumers.
 - `tests/interop/` checks layout, lifetime, malformed inputs and version failures.
-- `bench/` pairs native Rust controls with Blood equivalents.
+- `bench/` measures the archive example against the same program in Rust.
 
 A Blood `.Path` dependency must be a real folder inside the consumer's workspace, and a fetched Git package cannot contain the built archive. Outside consumers therefore add this repository as a submodule or clone. The README has the steps.
 

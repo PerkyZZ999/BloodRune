@@ -15,6 +15,7 @@ Host for V-01 to V-13: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma o
 | 2026-12-28 | Slice S2 | Pass for R-004 and R-003, including the owner's manual check |
 | 2026-12-28 | Slice S3 | Pass for R-005 and R-011, on the evidence below |
 | 2026-12-28 | Slice S4 | Pass for R-006 and R-007, on the evidence below |
+| 2026-12-28 | Slice S5 | Pass for R-008, on the evidence below. Nothing is tagged or published |
 
 ## Discovery evidence, 2026-12-28
 
@@ -136,3 +137,33 @@ Main PC, ABI 4. The archive example holds 100,000 made-up entries.
 - Rows of different heights, and lists taller than 16,777,216 points (about 600,000 rows of 28 points), which are refused.
 - Keyboard focus on a row is lost once it scrolls out of the rows that exist.
 - A quick jump shows empty rows until Blood answers, normally for a frame or two. Not measured yet.
+
+## Slice S5 evidence, 2026-12-28
+
+Main PC. `bench/run.sh 5` compares `examples/archive` with the same program in Rust, `bench/native`: same 100,000 entries, controls, look and Rune build, driven by the same compositor input (60 wheel notches, a search, a click) in a virtual KWin session at 60 Hz. The desktop was in use, but the runs agree closely.
+
+| ID | Check | Observed |
+|---|---|---|
+| V-34 | Paired measurement, Arc B580, 5 runs each after a warm-up, alternating. Median (lowest to highest) | See the table below |
+| V-35 | `tests/consumer.sh` | Both examples check, pass their tests and build in a new outside workspace, with no foreign code and no direct bridge call |
+| V-36 | Fresh local clone of the S5 commit, `JOBS=6 scripts/setup.sh`, then every test in README.md | Set up in 2 min 31 s with Cargo's downloads cached. 17 Rust and 16 Blood tests, `tests/consumer.sh` and `tests/interop/run.sh` passed |
+
+| Measure | Rune in Rust | BloodRune |
+|---|---|---|
+| Startup to first full frame (ms) | 60.6 (57.6 to 65.8) | 68.8 (67.3 to 76.3) |
+| Frame time without waiting for the GPU, median (ms) | 0.77 (0.74 to 0.79) | 0.39 (0.38 to 0.41) |
+| The same, p95 (ms) | 1.18 (1.12 to 1.20) | 1.31 (1.30 to 1.34) |
+| CPU time of the whole process during input (s) | 0.26 (0.25 to 0.27) | 0.21 (0.20 to 0.22) |
+| Peak memory (MB) | 94.9 (93.9 to 96.3) | 91.4 (91.2 to 92.3) |
+| Close request to process exit (ms) | 15.4 (15.4 to 15.4) | 31.4 (15.4 to 31.5) |
+
+How to read it:
+
+- BloodRune's cheaper median frame does not mean Blood is faster than Rust. The Rust program uses Rune's own `virtual_rows`, which looks at the key of all 100,000 rows whenever the list scrolls to new ones. The bridge only moves rows it already has.
+- Both stay far below the 16.7 ms a 60 Hz frame allows. That settles the frame budget condition in BRIEF.md for this host.
+- An earlier run without a warm-up showed 457 ms for the Rust program, which ran first with cold caches. First starts after a build or a driver update are slower for both.
+
+### Not covered by S5
+
+- The ZBook and any other GPU. Run `bench/run.sh` there and compare only figures from the same host.
+- Input latency, and how long rows stay empty after a jump.

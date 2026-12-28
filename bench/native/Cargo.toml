@@ -1,0 +1,17 @@
+[package]
+name = "native-archive"
+description = "The archive example written directly in Rust, to measure BloodRune against"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The same pin as bridge/Cargo.toml.
+rune = { git = "https://github.com/anomalyco/rune", rev = "7aa7e21baf3abe8b09524253974e731733eda5f4", features = ["frame-profile"] }
+
+[workspace]
+
+[profile.release]
+opt-level = 2
+codegen-units = 16

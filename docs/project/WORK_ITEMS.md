@@ -1,6 +1,6 @@
 # Work items
 
-S1 to S4 are complete, with evidence in [VALIDATION.md](VALIDATION.md). S5 is next.
+All slices are complete, with evidence in [VALIDATION.md](VALIDATION.md). The release gate is next.
 
 ## S1 Run a native Blood window
 
@@ -36,6 +36,6 @@ S1 to S4 are complete, with evidence in [VALIDATION.md](VALIDATION.md). S5 is ne
 
 ## S5 Verify the consumer handoff
 
-- [ ] W-015 Build paired Rune and BloodRune scenarios with identical fixtures and rendering settings. (R-008)
-- [ ] W-016 Record five runs, median startup, p95 frame time, peak RSS and adapter in the local report. (R-008)
-- [ ] W-017 Test: the standalone Blood consumer builds without private bridge imports. (R-008)
+- [x] W-015 Build paired Rune and BloodRune scenarios with identical fixtures and rendering settings. (R-008)
+- [x] W-016 Record five runs, median startup, p95 frame time, peak RSS and adapter in the local report. (R-008)
+- [x] W-017 Test: the standalone Blood consumer builds without private bridge imports. (R-008)

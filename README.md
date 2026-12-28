@@ -30,6 +30,10 @@ scripts/setup.sh
 .work/toolchain/blood-0.0.25/blood run counter.main
 ```
 
+```bash
+.work/toolchain/blood-0.0.25/blood run archive.main
+```
+
 Test your own program the way the [counter tests](examples/counter/main_tests.blood) do, with no display server:
 
 ```blood
@@ -54,10 +58,22 @@ CARGO_TARGET_DIR=.work/target cargo test --locked --release --lib --manifest-pat
 ```
 
 ```bash
+tests/consumer.sh
+```
+
+```bash
 tests/interop/run.sh
 ```
 
 The last one opens real windows in a private virtual KWin session. It also needs `kwin_wayland`, `dbus-run-session`, `busctl`, `spectacle`, ImageMagick, `libei` and PyGObject for `/usr/bin/python3`.
+
+Measure the archive example against the same program written in Rust. The first run compiles Rune once more, and the report ends up in `.work/bench/report.md`:
+
+```bash
+bench/run.sh
+```
+
+On a Ryzen 7 5800XT with an Arc B580 both start in under 0.1 s, draw frames in about 1 ms and use about 95 MB. See [the figures and what they mean](docs/project/VALIDATION.md#slice-s5-evidence-2026-12-28).
 
 ## Use it from your own project
 

@@ -26,6 +26,8 @@ The subject is one imperative sentence, such as "Add the interactive counter". T
 | `sdk/` | Blood package `bloodrune`: public API (`window.blood`), foreign declarations (`bridge.blood`), tests (`*_tests.blood`) |
 | `examples/` | Standalone Blood programs that use only the public API |
 | `tests/interop/` | Tests against real windows in a private virtual KWin session |
+| `tests/consumer.sh` | Builds the examples as an outside project would |
+| `bench/` | `run.sh` measures the archive example against its Rust twin in `bench/native/` |
 | `docs/project/` | State, requirements, decisions, architecture and validation log |
 | `.work/` | Git-ignored: compiler, Cargo target directory, logs, throwaway experiments |
 
@@ -67,6 +69,10 @@ CARGO_TARGET_DIR=.work/target cargo clippy --locked --release --all-targets --ma
 
 ```bash
 cargo fmt --check --manifest-path bridge/Cargo.toml
+```
+
+```bash
+tests/consumer.sh
 ```
 
 ```bash
