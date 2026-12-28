@@ -1,0 +1,5 @@
+Package {
+    name: "counter"
+    entry: "counter.main"
+    deps: [Dep { name: "bloodrune", source: .Path { path: "../../sdk" }, allow_ffi: true }]
+}

@@ -2,15 +2,21 @@
 
 Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 
-**Status: early development, Linux only.** A Blood program can open a native Rune window with a title and text. Buttons, input and headless testing are next. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
+**Status: early development, Linux only.** A Blood program can open a native Rune window with text and buttons, and react to clicks and the keyboard. Headless testing is next. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
 
 ```blood
-bloodrune.run("BloodRune window", 480.0, 240.0, greeting, { g, mut v =>
-    v.text("Hello from ${g.name}")
-})?
+fn view(c: Counter, mut v: bloodrune.View<Msg>) {
+    v.label("count", "Count: ${c.count}")
+    v.row() { mut v =>
+        v.button("add", "Add one", Msg.Add)
+        v.button("reset", "Reset", Msg.Reset)
+    }
+}
+
+bloodrune.run("BloodRune counter", 360.0, 200.0, mut state, view, update)?
 ```
 
-The whole program is [examples/window/main.blood](examples/window/main.blood).
+The whole program is [examples/counter/main.blood](examples/counter/main.blood). [examples/window/main.blood](examples/window/main.blood) is the smallest one.
 
 ## Build and run
 
@@ -21,7 +27,7 @@ scripts/setup.sh
 ```
 
 ```bash
-.work/toolchain/blood-0.0.25/blood run window.main
+.work/toolchain/blood-0.0.25/blood run counter.main
 ```
 
 Tests:
@@ -38,7 +44,7 @@ CARGO_TARGET_DIR=.work/target cargo test --locked --release --lib --manifest-pat
 tests/interop/run.sh
 ```
 
-The last one opens real windows in a private virtual KWin session. It also needs `kwin_wayland`, `dbus-run-session`, `busctl`, `spectacle` and ImageMagick.
+The last one opens real windows in a private virtual KWin session. It also needs `kwin_wayland`, `dbus-run-session`, `busctl`, `spectacle`, ImageMagick, `libei` and PyGObject for `/usr/bin/python3`.
 
 ## Use it from your own project
 

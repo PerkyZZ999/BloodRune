@@ -1,52 +1,109 @@
 namespace bloodrune
 
-/// Collects what a window shows, top to bottom.
-pub struct View { priv nodes: std.bytes.Bytes, priv count: u32 }
+/// Collects what a window shows, top to bottom. `Msg` is what its buttons send.
+pub struct View<Msg> { priv items: std.bytes.Bytes, priv count: u32, priv msgs: Vec<Msg> }
 
-pub fn View.text(mut v: View, content: str) {
-    v.nodes.push_byte(1)
-    v.nodes.push_u32_le(content.len().to_u32())
-    v.nodes.push_str(content)
+priv fn new_view<Msg>() -> View<Msg> {
+    let items = std.bytes.Bytes.new()
+    items.push_u32_le(0)
+    View { items: move items, count: 0, msgs: [] }
+}
+
+priv fn put_item<Msg>(mut v: View<Msg>, kind: u8) {
+    v.items.push_byte(kind)
     v.count += 1
 }
 
+priv fn put_str<Msg>(mut v: View<Msg>, s: str) {
+    v.items.push_u32_le(s.len().to_u32())
+    v.items.push_str(s)
+}
+
+/// Show a line of text.
+pub fn View.text<Msg>(mut v: View<Msg>, content: str) { v.label("", content) }
+
+/// Show a line of text under a `key` that stays the same while the text changes.
+pub fn View.label<Msg>(mut v: View<Msg>, key: str, content: str) {
+    put_item(mut v, 1)
+    put_str(mut v, key)
+    put_str(mut v, content)
+}
+
+/// Show a button that sends `msg` when clicked, or pressed with Space or Enter while focused.
+/// `key` identifies it across updates and must be unique in the window.
+pub fn View.button<Msg>(mut v: View<Msg>, key: str, label: str, move msg: Msg) {
+    put_item(mut v, 2)
+    put_str(mut v, key)
+    put_str(mut v, label)
+    v.msgs.push(move msg)
+}
+
+/// Lay out `body` left to right.
+pub fn View.row<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    put_item(mut v, 3)
+    body(mut v)
+    put_item(mut v, 5)
+}
+
+/// Lay out `body` top to bottom.
+pub fn View.col<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    put_item(mut v, 4)
+    body(mut v)
+    put_item(mut v, 5)
+}
+
 @derive(Copy, Eq, Show)
-pub enum Wait { Closed, TimedOut }
+pub enum Event<Msg> { Message(Msg), Closed, TimedOut }
 
 /// An open native window. Release it with `Window.close`, also after the user closed it.
-pub linear struct Window { priv handle: u64 }
+pub linear struct Window<Msg> { priv handle: u64, priv msgs: Vec<Msg> }
 
 /// Open a window of `width` by `height` points. It appears shortly after this returns.
-pub fn Window.open(title: str, width: f32, height: f32) -> Window needs { Bridge } fails { Error } {
+pub fn Window.open<Msg: std.Storable>(title: str, width: f32, height: f32) -> Window<Msg> needs { Bridge } fails { Error } {
     let out = HandleOut {}
     let _ = check(Bridge.open(ABI_VERSION, title, width, height, mut out))?
-    Window { handle: out.handle }
+    Window { handle: out.handle, msgs: [] }
 }
 
 /// Replace the window's content. On failure the previous content stays.
-pub fn Window.show(w: Window, view: (mut View) -> ()) needs { Bridge } fails { Error } {
-    let v = View { nodes: std.bytes.Bytes.new(), count: 0 }
-    v.nodes.push_u32_le(0)
+pub fn Window.show<Msg: std.Storable>(mut w: Window<Msg>, view: (mut View<Msg>) -> ()) needs { Bridge } fails { Error } {
+    let v: View<Msg> = new_view()
     view(mut v)
-    v.nodes.put_u32_le(0, v.count)
-    let _ = check(Bridge.submit(w.handle, v.nodes.view_of()))?
+    v.items.put_u32_le(0, v.count)
+    let _ = check(Bridge.submit(w.handle, v.items.view_of()))?
+    let View { msgs, .. } = move v
+    w.msgs = move msgs
 }
 
-/// Wait up to `timeout_ms` for the window to close.
-pub fn Window.wait(w: Window, timeout_ms: u32) -> Wait needs { Bridge } fails { Error } {
-    if check(Bridge.next(w.handle, timeout_ms))? == 2 { Wait.Closed } else { Wait.TimedOut }
+/// Wait up to `timeout_ms` for a button press or for the window to close.
+pub fn Window.wait<Msg: std.Clone + std.Storable>(w: Window<Msg>, timeout_ms: u32) -> Event<Msg> needs { Bridge } fails { Error } {
+    let out = ActionOut {}
+    match check(Bridge.next(w.handle, timeout_ms, mut out))? {
+        1 => .TimedOut
+        2 => .Closed
+        // The bridge numbers the buttons of the last accepted view, the one `msgs` belongs to.
+        _ => .Message(w.msgs[out.action.to_u64()].clone())
+    }
 }
 
-/// Close the window if it is still open and wait until Rune has released it.
-pub fn Window.close(move w: Window) needs { Bridge } {
-    let Window { handle } = move w
+/// Close the window if it is still open and wait until Rune has released it. Presses that were
+/// not read yet are discarded.
+pub fn Window.close<Msg>(move w: Window<Msg>) needs { Bridge } {
+    let Window { handle, .. } = move w
     let _ = Bridge.close(handle)
 }
 
-/// Open a window showing `view` of `state` and return once it is closed.
-pub fn run<S>(title: str, width: f32, height: f32, state: S, view: (S, mut View) -> ()) needs { Bridge } fails { Error } {
-    let w = Window.open(title, width, height)?
+/// Open a window showing `view` of `state`, pass each message to `update`, and return once the
+/// window is closed. `state` keeps its last value.
+pub fn run<S, Msg: std.Clone + std.Storable>(
+    title: str, width: f32, height: f32, mut state: S,
+    view: (S, mut View<Msg>) -> (), update: (mut S, move Msg) -> (),
+) needs { Bridge } fails { Error } {
+    let w: Window<Msg> = Window.open(title, width, height)?
     defer Window.close(move w)
     w.show({ mut v => view(state, mut v) })?
-    let _ = w.wait(WAIT_FOREVER)?
+    while w.wait(WAIT_FOREVER)? is .Message(msg) {
+        update(mut state, move msg)
+        w.show({ mut v => view(state, mut v) })?
+    }
 }

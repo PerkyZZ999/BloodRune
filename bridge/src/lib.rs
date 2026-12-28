@@ -18,7 +18,7 @@ use session::Next;
 
 /// Bump on any change to an exported signature, status value or view encoding. The Blood package
 /// declares the version it was written for and [`bloodrune_open`] refuses any other.
-const ABI_VERSION: u32 = 1;
+const ABI_VERSION: u32 = 2;
 
 /// Timeout value for [`bloodrune_next`] that waits until something happens.
 const WAIT_FOREVER: u32 = u32::MAX;
@@ -29,6 +29,7 @@ enum Status {
     Ok = 0,
     TimedOut = 1,
     Closed = 2,
+    Pressed = 3,
     AbiMismatch = -1,
     StaleHandle = -2,
     InvalidArgument = -3,
@@ -164,16 +165,29 @@ pub unsafe extern "C" fn bloodrune_submit(handle: u64, batch: *const u8, len: us
     })
 }
 
-/// Waits up to `timeout_ms` (`u32::MAX`: no limit) and returns `TimedOut` or `Closed`, or
-/// `WindowFailed` when Rune could not create or keep the window.
+/// Waits up to `timeout_ms` (`u32::MAX`: no limit) and returns `Pressed`, `TimedOut` or `Closed`,
+/// or `WindowFailed` when Rune could not create or keep the window. `Pressed` writes the button's
+/// number in the newest submitted view to `action`.
+///
+/// # Safety
+/// `action` must point to a writable `u32`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bloodrune_next(handle: u64, timeout_ms: u32) -> i32 {
+pub unsafe extern "C" fn bloodrune_next(handle: u64, timeout_ms: u32, action: *mut u32) -> i32 {
     export(|| {
+        let session = session::get(handle)?;
+        if action.is_null() {
+            return Err((Status::InvalidArgument, "null action output".into()));
+        }
         let limit = (timeout_ms != WAIT_FOREVER).then(|| Duration::from_millis(timeout_ms.into()));
-        match session::get(handle)?.next(limit) {
+        match session.next(limit) {
             Next::TimedOut => Ok(Status::TimedOut),
             Next::Closed => Ok(Status::Closed),
             Next::Failed(message) => Err((Status::WindowFailed, message)),
+            Next::Pressed(number) => {
+                // SAFETY: checked non-null above; the caller guarantees it is writable.
+                unsafe { action.write(number) };
+                Ok(Status::Pressed)
+            }
         }
     })
 }
@@ -209,7 +223,7 @@ mod tests {
         let (status, handle) = open(ABI_VERSION + 1, b"title", 100.0);
         assert_eq!((status, handle), (Status::AbiMismatch as i32, 0));
         assert!(
-            last_error().contains("expects bridge ABI 2"),
+            last_error().contains("expects bridge ABI 3"),
             "{}",
             last_error()
         );
@@ -237,7 +251,7 @@ mod tests {
     fn unknown_handles_are_stale_for_every_operation() {
         for handle in [0, 7, u64::MAX] {
             assert_eq!(unsafe { bloodrune_submit(handle, std::ptr::null(), 0) }, -2);
-            assert_eq!(bloodrune_next(handle, 0), -2);
+            assert_eq!(unsafe { bloodrune_next(handle, 0, &mut 0) }, -2);
             assert_eq!(bloodrune_close(handle), -2);
         }
     }

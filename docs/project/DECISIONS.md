@@ -45,7 +45,7 @@ D-001 to D-006 are **locked**. Owner for all: PerkyZZ999. Proposed and confirmed
 ## D-005 Blood API shape
 
 - **Status:** locked as a direction. Names stay unstable before 1.0.
-- **Decision:** `run(title, w, h, state, view, update)` with typed messages: `view` borrows state and fills a `View<Msg>`, `update` receives `mut` state and an owned `Msg`. Mirror the conventions of Blood's `ui.app.run`. Consumers never write `extern`, numeric IDs or JSON.
+- **Decision:** `run(title, w, h, state, view, update)` with typed messages: `view` borrows state and fills a `View<Msg>`, `update` receives `mut` state and an owned `Msg`. `run` borrows the state, so the program still has it after the window closes. Mirror the conventions of Blood's `ui.app.run`. Consumers never write `extern`, numeric IDs or JSON.
 - **Evidence:** V-08.
 - **Reopen when:** S4 virtual rows or background jobs cannot be expressed cleanly.
 
@@ -60,7 +60,7 @@ D-001 to D-006 are **locked**. Owner for all: PerkyZZ999. Proposed and confirmed
 
 | Assumption | Check |
 |---|---|
-| View batches use a compact bounded binary encoding, not the JSON used in the probes | Benchmark both in S2 before settling |
+| View batches use a compact bounded binary encoding, not the JSON used in the probes | Settled in S2: about 1.6 times faster than JSON for a large view (V-22) |
 | One active native application per process; sequential remounts are supported | V-05; Rune's quit state is process-global |
 | Handwritten ABI, no generator | Revisit after two components show repeatable mappings |
 | Source plus local build recipe is the only distribution | Revisit at S5 |

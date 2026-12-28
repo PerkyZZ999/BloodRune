@@ -12,6 +12,7 @@ Host for V-01 to V-13: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma o
 | 2026-12-28 | Spec, decision lock | Pass. Owner approved the MVP boundary and D-001 to D-006, with MIT |
 | 2026-12-28 | Architecture | Pass. [ARCHITECTURE.md](ARCHITECTURE.md) follows the locks, slices are in the roadmap |
 | 2026-12-28 | Slice S1 | Pass for R-001, R-002, R-009 and R-010, on the evidence below |
+| 2026-12-28 | Slice S2 | Pass for R-004. R-003 passes with input sent through the compositor; the manual check with physical devices is open (W-023) |
 
 ## Discovery evidence, 2026-12-28
 
@@ -71,3 +72,25 @@ A separate platform from the ZBook: Ryzen 7 5800XT (8 cores, 16 threads), 39 GiB
 | V-15 | All Rust and Blood checks from README.md, plus `cargo clippy` and `cargo fmt --check` | 9 Rust and 3 Blood tests passed, no findings |
 | V-16 | `tests/interop/run.sh`, virtual KWin | All passed |
 | V-17 | `window.main` on the real desktop | Title and label visible in a capture. Rune picked the Arc B580 over Vulkan, the compositor's GPU. Closed through KWin as the title bar button would, exit 0. 71 MB RSS after 3 s |
+
+## Slice S2 evidence, 2026-12-28
+
+Main PC. The owner was playing a game during most of this, so times are rough. "Compositor input" is sent through KWin's libei interface and reaches the window like a physical device's events.
+
+| ID | Check | Observed |
+|---|---|---|
+| V-18 | `cargo test`, `cargo clippy`, `cargo fmt --check`, `blood check`, `blood test`, `blood lint` | 12 Rust and 5 Blood tests passed, no findings. After 20 renders a click, Enter and Space each press a button exactly once (W-006) |
+| V-19 | Counter example in `tests/interop/run.sh`, virtual KWin, compositor input | No input 0. One click 1. Click then Enter 2. Tab, Enter, Space 2. Five fast clicks 5. Two clicks, Reset, click 1 |
+| V-20 | 100 windows, each with a bound GPU, closed with a press still unread (same suite, Rust test) | Passed in about 4 s. The press reached neither the closed handle nor the next window, and old handles stay stale. With cancellation removed the test fails in cycle 1 |
+| V-21 | Memory over 600 of those cycles | 73 MB at cycle 1, 109 MB at cycle 100, 102 to 109 MB from there to cycle 600. Bounded |
+| V-22 | View encodings, 3,000 buttons, best of 2,000 or more runs, equal validation | Binary 25 us to encode in Blood and 450 to 530 us to decode in Rust, 95 kB. JSON 119 us and about 750 to 790 us, 158 kB. A 4-item view is below 1 us either way. Binary stays |
+
+### Found in S2
+
+- Rune presses a focused button with Space only, the macOS habit. The bridge turns on Enter as well.
+- The quit warning comes from one reporter thread that Rune starts at the first quit in a process and never stops. It prints "still quitting" to stderr every 3 s for as long as the process lives after its first window closed. Nothing hangs. Rune offers no public switch, so this needs an upstream fix.
+
+### Not covered by S2
+
+- A physical mouse and keyboard (W-023). Touch, X11, NVIDIA and other compositors.
+- Clicking and pressing keys from a Blood test, which needs the headless API of S3.

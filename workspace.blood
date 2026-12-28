@@ -1,4 +1,4 @@
 Workspace {
-    members: ["sdk", "examples/window", "tests/interop"]
+    members: ["sdk", "examples/window", "examples/counter", "tests/interop"]
     toolchain: "0.0.25"
 }

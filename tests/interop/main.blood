@@ -10,27 +10,28 @@ fn cleaned_up() needs { std.sys.Stdio } { std.sys.Stdio.eprintln("interop: clean
 
 fn close_by_app() needs { bloodrune.Bridge, std.sys.Stdio } fails { bloodrune.Error } {
     defer cleaned_up()
-    let w = bloodrune.Window.open(TITLE, 320.0, 200.0)?
+    let w: bloodrune.Window<()> = bloodrune.Window.open(TITLE, 320.0, 200.0)?
     defer bloodrune.Window.close(move w)
     w.show({ mut v => v.text("first") })?
-    assert w.wait(1500)? == bloodrune.Wait.TimedOut
+    assert w.wait(1500)? is .TimedOut
     w.show({ mut v => v.text("second") })?
-    assert w.wait(300)? == bloodrune.Wait.TimedOut
+    assert w.wait(300)? is .TimedOut
 }
 
 fn close_at_once() needs { bloodrune.Bridge, std.sys.Stdio } fails { bloodrune.Error } {
     defer cleaned_up()
-    let w = bloodrune.Window.open(TITLE, 320.0, 200.0)?
+    let w: bloodrune.Window<()> = bloodrune.Window.open(TITLE, 320.0, 200.0)?
     w.close()
 }
 
 fn close_by_user() needs { bloodrune.Bridge, std.sys.Stdio } fails { bloodrune.Error } {
     defer cleaned_up()
-    bloodrune.run(TITLE, 320.0, 200.0, "close me", { s, mut v => v.text(s) })?
+    let label = "close me"
+    bloodrune.run(TITLE, 320.0, 200.0, mut label, { s, mut v: bloodrune.View<()> => v.text(s) }, { _, move _: () => {} })?
 }
 
 fn trap_in_view() needs { bloodrune.Bridge } fails { bloodrune.Error } {
-    let w = bloodrune.Window.open(TITLE, 320.0, 200.0)?
+    let w: bloodrune.Window<()> = bloodrune.Window.open(TITLE, 320.0, 200.0)?
     defer bloodrune.Window.close(move w)
     w.show({ mut v => v.text("still fine") })?
     let _ = w.wait(1000)?

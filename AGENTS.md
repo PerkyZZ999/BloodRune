@@ -38,7 +38,7 @@ JOBS=8 scripts/setup.sh
 ```
 
 ```bash
-.work/toolchain/blood-0.0.25/blood run window.main
+.work/toolchain/blood-0.0.25/blood run counter.main
 ```
 
 **Run `scripts/setup.sh` again after every change in `bridge/`.** Blood links the copied archive in `sdk/vendor/lib/`, so without this you test the old bridge.
@@ -73,7 +73,7 @@ cargo fmt --check --manifest-path bridge/Cargo.toml
 tests/interop/run.sh
 ```
 
-The last one also needs `kwin_wayland`, `dbus-run-session`, `busctl`, `spectacle` and ImageMagick. It never touches the desktop session. To run one test, use `blood test -k "part of its name"` or add a name filter to `cargo test`.
+The last one also needs `kwin_wayland`, `dbus-run-session`, `busctl`, `spectacle`, ImageMagick, `libei` and PyGObject for `/usr/bin/python3`. It never touches the desktop session. To run one test, use `blood test -k "part of its name"` or add a name filter to `cargo test`.
 
 ## Rules for the code
 

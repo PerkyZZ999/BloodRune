@@ -1,10 +1,10 @@
 # BloodRune state
 
 - **Profile:** product (reusable public SDK; ABI and API shapes are costly to reverse)
-- **Phase:** 6, implementation. S1 complete, S2 next.
+- **Phase:** 6, implementation. S1 and S2 complete, S3 next.
 - **Goal:** Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 - **Decisions:** D-001 to D-006 locked by the owner on 2026-12-28, license MIT.
-- **Working now:** a Blood program opens a native Rune window with a title and text, and regains control when it closes. No input or headless API yet.
+- **Working now:** a Blood program shows labels, buttons, rows and columns, and gets typed messages from clicks and the keyboard. Its state survives the window. No headless API yet.
 - **Repository:** `main` on GitHub (PerkyZZ999/BloodRune, public), SHA-256 object format. Pushes need the owner's request.
 - **Local work area:** `.work/` (Git-ignored) holds the Blood toolchain, upstream checkouts, disposable probes, logs and the Cargo target directory.
 
@@ -22,10 +22,10 @@ Owner permissions so far: necessary downloads for this project need no separate 
 
 ## Open loops
 
-- Physical mouse and keyboard input has not been exercised (S2).
-- Memory growth and the false quit warning across remounts (W-021).
-- Upstream: the `rune-embed` regression and the static-link constructor problem are not reported. Filing issues needs the owner's approval.
+- W-023: the owner still has to try the counter with a physical mouse and keyboard.
+- Rune prints "still quitting" every 3 s in a process that outlives its first window (VALIDATION.md, Found in S2).
+- Upstream: that warning, the `rune-embed` regression and the static-link constructor problem are not reported. Filing issues needs the owner's approval.
 
 ## Next action
 
-S2 is approved. Start W-005: buttons, layout and typed messages for the counter.
+Once the owner approves S3, start W-009: headless input and capture for the counter.

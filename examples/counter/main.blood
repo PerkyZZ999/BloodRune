@@ -1,0 +1,45 @@
+/// A counter whose state, messages and view are all plain Blood.
+namespace counter
+
+@derive(Copy)
+struct Counter { count: i64 = 0 }
+
+@derive(Copy)
+enum Msg { Add, Reset }
+
+fn view(c: Counter, mut v: bloodrune.View<Msg>) {
+    v.label("count", "Count: ${c.count}")
+    v.row() { mut v =>
+        v.button("add", "Add one", Msg.Add)
+        v.button("reset", "Reset", Msg.Reset)
+    }
+}
+
+fn update(mut c: Counter, move msg: Msg) {
+    match msg {
+        .Add => c.count += 1
+        .Reset => c.count = 0
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodrune.Bridge } {
+        let state = Counter {}
+        try {
+            bloodrune.run("BloodRune counter", 360.0, 200.0, mut state, view, update)?
+            std.sys.Stdio.eprintln("counter: closed at ${state.count}")
+            0
+        } catch {
+            e => { std.sys.Stdio.eprintln("counter: ${e.message}"); 1 }
+        }
+    }
+}
+
+test "messages change the count" {
+    let c = Counter {}
+    update(mut c, Msg.Add)
+    update(mut c, Msg.Add)
+    assert c.count == 2
+    update(mut c, Msg.Reset)
+    assert c.count == 0
+}

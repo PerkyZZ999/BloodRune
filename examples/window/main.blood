@@ -3,13 +3,13 @@ namespace window
 
 struct Greeting { name: str }
 
+fn view(g: Greeting, mut v: bloodrune.View<()>) { v.text("Hello from ${g.name}") }
+
 pub fn main() -> u8 {
     provide { std.sys.Host, bloodrune.Bridge } {
         let greeting = Greeting { name: "Blood" }
         try {
-            bloodrune.run("BloodRune window", 480.0, 240.0, greeting, { g, mut v =>
-                v.text("Hello from ${g.name}")
-            })?
+            bloodrune.run("BloodRune window", 480.0, 240.0, mut greeting, view, { _, move _: () => {} })?
             std.sys.Stdio.eprintln("window closed")
             0
         } catch {

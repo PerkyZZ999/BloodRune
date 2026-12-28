@@ -1,6 +1,6 @@
 # Work items
 
-S1 is complete, with evidence in [VALIDATION.md](VALIDATION.md). S2 is next.
+S1 and S2 are complete, with evidence in [VALIDATION.md](VALIDATION.md). The one S2 check left needs the owner's hands (W-023). S3 is next.
 
 ## S1 Run a native Blood window
 
@@ -13,12 +13,13 @@ S1 is complete, with evidence in [VALIDATION.md](VALIDATION.md). S2 is next.
 
 ## S2 Interact with a counter
 
-- [ ] W-005 Implement keyed labels, buttons, layout and action dispatch. (R-003)
-- [ ] W-006 Test: repeated render does not duplicate activation handlers. (R-003)
-- [ ] W-007 Track handle generations and cancel pending events on close. (R-004)
-- [ ] W-008 Test: stale handles cannot address replacement windows. (R-004)
-- [ ] W-020 Benchmark binary against JSON view batches, then settle the encoding. (R-003)
-- [ ] W-021 Investigate RSS growth and the quit watchdog across remounts. (R-004)
+- [x] W-005 Implement keyed labels, buttons, layout and action dispatch. (R-003)
+- [x] W-006 Test: repeated render does not duplicate activation handlers. (R-003)
+- [x] W-007 Track handle generations and cancel pending events on close. (R-004)
+- [x] W-008 Test: stale handles cannot address replacement windows. (R-004)
+- [x] W-020 Benchmark binary against JSON view batches, then settle the encoding. (R-003)
+- [x] W-021 Investigate RSS growth and the quit watchdog across remounts. (R-004)
+- [ ] W-023 Owner: click and use the keyboard on the counter with a physical mouse and keyboard. (R-003)
 
 ## S3 Inspect an application headlessly
 

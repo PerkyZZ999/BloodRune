@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Window lifetime tests against real Wayland windows, inside a private virtual KWin session, so
 # nothing appears on or depends on the desktop. Needs kwin_wayland, dbus-run-session, busctl,
-# spectacle and ImageMagick.
+# spectacle, ImageMagick, libei and /usr/bin/python3 with PyGObject.
 # Usage: tests/interop/run.sh   (after scripts/setup.sh)
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -10,6 +10,9 @@ if [ "${1:-}" != --inside ]; then
     blood=$PWD/.work/toolchain/blood-0.0.25/blood
     mkdir -p .work/interop
     "$blood" build interop.main -o .work/interop/interop || exit 1
+    "$blood" build counter.main -o .work/interop/counter || exit 1
+    export CARGO_TARGET_DIR=$PWD/.work/target
+    cargo test --locked --release --lib --no-run --manifest-path bridge/Cargo.toml || exit 1
     # Set before the private bus starts, so nothing in it touches the real session.
     XDG_RUNTIME_DIR=$(mktemp -d)
     export XDG_RUNTIME_DIR
@@ -21,7 +24,7 @@ fi
 out=$PWD/.work/interop
 bin=$out/interop
 unset DISPLAY WAYLAND_DISPLAY
-KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --width 1000 --height 700 --socket bloodrune-test --no-lockscreen \
+KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --width 1000 --height 700 --socket bloodrune-test --no-lockscreen \
     >"$out/kwin.log" 2>&1 </dev/null &
 kwin=$!
 trap 'kill $kwin 2>/dev/null; wait $kwin 2>/dev/null' EXIT
@@ -62,17 +65,24 @@ has no-display 'interop: event loop: '
 scenario trap-in-view 101
 has trap-in-view 'main.blood'
 
-# The compositor closes the window, as its title bar button would. (R-009)
-cat >"$XDG_RUNTIME_DIR/close.js" <<'E2'
-for (const w of workspace.windowList()) if (w.caption.indexOf("BloodRune interop") >= 0) w.closeWindow();
+# Closes the window titled $1, as its title bar button would.
+close_window() {
+    cat >"$XDG_RUNTIME_DIR/close-$2.js" <<E2
+for (const w of workspace.windowList()) if (w.caption.indexOf("$1") >= 0) w.closeWindow();
 E2
-rm -f "$out/label.png"
-(
-    sleep 3
-    WAYLAND_DISPLAY=bloodrune-test QT_QPA_PLATFORM=wayland timeout 8 \
-        spectacle -b -n -f -o "$out/label.png"
-    busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript s "$XDG_RUNTIME_DIR/close.js"
+    busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript s "$XDG_RUNTIME_DIR/close-$2.js"
     busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting start
+}
+shot() {
+    WAYLAND_DISPLAY=bloodrune-test QT_QPA_PLATFORM=wayland timeout 8 spectacle -b -n -f -o "$out/$1.png"
+}
+
+# The compositor closes the window. (R-009)
+rm -f "$out"/*.png
+(
+    sleep 2
+    shot label
+    close_window "BloodRune interop" interop
 ) >"$out/close-script.log" 2>&1 &
 scenario close-by-user 7
 has close-by-user 'interop: cleaned up'
@@ -82,5 +92,35 @@ has close-by-user 'interop: cleaned up'
 peak=$(magick "$out/label.png" -gravity center -crop 200x80+0+10 -colorspace gray \
     -format '%[fx:int(100*maxima)]' info: 2>/dev/null)
 if [ "${peak:-0}" -ge 60 ]; then echo "ok   label is drawn"; else fail close-by-user "no label, peak brightness ${peak:-unknown}%"; fi
+
+# counter NAME COUNT ACTION...: sends input to the counter example and checks its final count.
+counter() {
+    local name=$1 want=$2
+    shift 2
+    (
+        sleep 1.5
+        WAYLAND_DISPLAY=bloodrune-test /usr/bin/python3 tests/interop/input.py "$@" sleep:0.3
+        shot "$name"
+        close_window "BloodRune counter" "$name"
+    ) >"$out/$name-input.log" 2>&1 &
+    bin=$out/counter scenario "" 0 "$name"
+    has "$name" "counter: closed at $want"
+    wait $!
+}
+
+# The window is centered, so "Add one" and "Reset" are where the click coordinates say.
+add=462,378 reset=548,378 tab=15 enter=28 space=57
+counter untouched 0
+counter one-click 1 click:$add
+# One click and one keyboard activation, from zero to two. (R-003)
+counter click-and-key 2 click:$add key:$enter
+counter keyboard-only 2 key:$tab key:$enter key:$space
+counter quick-clicks 5 click:$add click:$add click:$add click:$add click:$add
+counter reset 1 click:$add click:$add click:$reset click:$add
+
+# 100 windows closed with a press still waiting. (R-004)
+WAYLAND_DISPLAY=bloodrune-test timeout -k 2 60 cargo test --locked --release --lib \
+    --manifest-path bridge/Cargo.toml -- --ignored --nocapture >"$out/cycles.log" 2>&1
+if grep -q "1 passed" "$out/cycles.log"; then echo "ok   100 cycles closed during input"; else fail cycles "see log"; fi
 
 [ $failures = 0 ] && echo "interop: all passed" || { echo "interop: $failures failed"; exit 1; }

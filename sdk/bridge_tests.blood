@@ -6,23 +6,38 @@ test "a bridge with another ABI is refused with a readable error" {
         let refused = try { let _ = check(Bridge.open(ABI_VERSION + 1, "title", 320.0, 200.0, mut out))?; "" } catch {
             e => { assert e.kind == ErrorKind.AbiMismatch; e.message.clone() }
         }
-        assert refused.contains("expects bridge ABI 2")
+        assert refused.contains("expects bridge ABI 3")
         assert out.handle == 0
     }
 }
 
 test "an invalid window size is refused" {
     provide { Bridge } {
-        let kind = try { let w = Window.open("title", 0.0, 200.0)?; w.close(); ErrorKind.Internal } catch { e => e.kind }
+        let kind = try { let w: Window<()> = Window.open("title", 0.0, 200.0)?; w.close(); ErrorKind.Internal } catch { e => e.kind }
         assert kind == ErrorKind.Invalid
     }
 }
 
 test "unknown handles are errors, not crashes" {
     provide { Bridge } {
-        assert Bridge.next(12345, 0) == -2
+        let out = ActionOut {}
+        assert Bridge.next(12345, 0, mut out) == -2
         assert Bridge.submit(12345, "") == -2
         assert Bridge.close(12345) == -2
         assert last_error() == "the window handle is closed or unknown"
+    }
+}
+
+test "messages can own data" {
+    provide { Bridge } {
+        // Refused before a window exists, so this only checks that the types fit.
+        let kind = try {
+            let state = "text"
+            run("title", 0.0, 200.0, mut state,
+                { s, mut v: View<str> => v.button("set", "Set", s.clone()) },
+                { mut s, move msg: str => s = move msg })?
+            ErrorKind.Internal
+        } catch { e => e.kind }
+        assert kind == ErrorKind.Invalid
     }
 }

@@ -1,7 +1,7 @@
 namespace bloodrune
 
 /// The bridge ABI this package was written for; `bloodrune_open` refuses any other.
-priv const ABI_VERSION: u32 = 1
+priv const ABI_VERSION: u32 = 2
 
 /// `Bridge.next` timeout that waits until something happens.
 priv const WAIT_FOREVER: u32 = 0xffffffff
@@ -10,12 +10,14 @@ priv const WAIT_FOREVER: u32 = 0xffffffff
 pub extern service Bridge {
     fn open(abi: u32, title: [u8], width: f32, height: f32, mut out: HandleOut) -> i32 = "bloodrune_open"
     fn submit(handle: u64, batch: [u8]) -> i32 = "bloodrune_submit"
-    fn next(handle: u64, timeout_ms: u32) -> i32 = "bloodrune_next"
+    fn next(handle: u64, timeout_ms: u32, mut out: ActionOut) -> i32 = "bloodrune_next"
     fn close(handle: u64) -> i32 = "bloodrune_close"
     fn last_error(mut out: [u8]) -> u64 = "bloodrune_last_error"
 }
 
 @repr(C) @derive(Copy) pub struct HandleOut { pub handle: u64 = 0 }
+
+@repr(C) @derive(Copy) pub struct ActionOut { pub action: u32 = 0 }
 
 @derive(Copy, Eq, Show)
 pub enum ErrorKind {

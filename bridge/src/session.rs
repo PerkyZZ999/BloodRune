@@ -1,33 +1,76 @@
 //! Open windows: the handle registry, and the UI thread behind each handle.
 
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rune::{App, AppHandle, AppSpec};
+use rune::{AppHandle, AppSpec};
 
-use crate::view::{self, Node};
+use crate::view::{self, Actions, Ui, View};
 use crate::{Fallible, Status, panic_text};
 
+/// Presses waiting for the caller. Further ones are dropped, as nobody is reading them.
+const MAX_PRESSES: usize = 1024;
+
+#[derive(Debug, PartialEq)]
 pub enum Next {
     TimedOut,
+    Pressed(u32),
     Closed,
     Failed(String),
 }
 
-/// How the UI thread ended; `None` while it runs.
-type Ending = Option<Result<(), String>>;
-
 #[derive(Default)]
-struct Signal {
-    ending: Mutex<Ending>,
+struct Inbox {
+    /// Keys of pressed buttons, oldest first.
+    presses: VecDeque<Arc<str>>,
+    /// The caller closed the session, so nothing more is delivered.
+    cancelled: bool,
+    /// How the UI thread ended; `None` while it runs.
+    ending: Option<Result<(), String>>,
+}
+
+/// What the UI thread tells the caller.
+#[derive(Default)]
+pub struct Signal {
+    inbox: Mutex<Inbox>,
     changed: Condvar,
 }
 
+impl Signal {
+    pub fn press(&self, key: Arc<str>) {
+        let mut inbox = lock(&self.inbox);
+        if !inbox.cancelled && inbox.presses.len() < MAX_PRESSES {
+            inbox.presses.push_back(key);
+            self.changed.notify_all();
+        }
+    }
+
+    fn end(&self, result: Result<(), String>) {
+        lock(&self.inbox).ending = Some(result);
+        self.changed.notify_all();
+    }
+
+    fn cancel(&self) {
+        let mut inbox = lock(&self.inbox);
+        inbox.cancelled = true;
+        inbox.presses.clear();
+        self.changed.notify_all();
+    }
+
+    #[cfg(test)]
+    pub fn take_presses(&self) -> Vec<Arc<str>> {
+        lock(&self.inbox).presses.drain(..).collect()
+    }
+}
+
 pub struct Session {
-    app: AppHandle<Vec<Node>>,
+    app: AppHandle<Ui>,
     signal: Arc<Signal>,
+    /// The buttons of the newest submitted view.
+    actions: Mutex<Actions>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -98,10 +141,11 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
     let thread = std::thread::Builder::new()
         .name("bloodrune-ui".into())
         .spawn(move || {
-            let result = catch_unwind(AssertUnwindSafe(|| run_window(title, size, &send)))
-                .unwrap_or_else(|p| Err(format!("the UI thread panicked: {}", panic_text(&*p))));
-            *lock(&ui_signal.ending) = Some(result);
-            ui_signal.changed.notify_all();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                run_window(title, size, &ui_signal, &send)
+            }))
+            .unwrap_or_else(|p| Err(format!("the UI thread panicked: {}", panic_text(&*p))));
+            ui_signal.end(result);
         })
         .map_err(|e| {
             (
@@ -111,7 +155,7 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
         })?;
     let Ok(app) = receive.recv() else {
         let _ = thread.join();
-        let message = match lock(&signal.ending).take() {
+        let message = match lock(&signal.inbox).ending.take() {
             Some(Err(message)) => message,
             _ => "the UI thread ended early".into(),
         };
@@ -120,6 +164,7 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
     Ok(insert(Arc::new(Session {
         app,
         signal,
+        actions: Mutex::default(),
         thread: Mutex::new(Some(thread)),
     })))
 }
@@ -127,7 +172,8 @@ pub fn open(title: String, size: (f32, f32)) -> Fallible<u64> {
 fn run_window(
     title: String,
     size: (f32, f32),
-    ready: &mpsc::Sender<AppHandle<Vec<Node>>>,
+    signal: &Arc<Signal>,
+    ready: &mpsc::Sender<AppHandle<Ui>>,
 ) -> Result<(), String> {
     // Rune registers its paint and accessibility hooks in an `.init_array` constructor. Nothing
     // refers to it, so linking this crate as a static archive drops it and windows stay blank.
@@ -137,41 +183,52 @@ fn run_window(
     // Rune's default minimum of 420 x 400 would override a smaller requested size.
     let spec = AppSpec {
         min_size: Some(size),
-        ..AppSpec::new(title, size, Vec::new, view::build)
+        ..AppSpec::without_init(title, size, view::build)
+    };
+    let ui = Ui {
+        nodes: Vec::new(),
+        signal: Arc::clone(signal),
     };
     // Rune would otherwise parse the host program's own command line.
-    let app = App::new(spec).args(Vec::<String>::new());
+    let app = spec.with_state(ui).args(Vec::<String>::new());
     let _ = ready.send(app.handle());
     app.try_run()
 }
 
 impl Session {
-    pub fn submit(&self, nodes: Vec<Node>) {
-        self.app.update_if(move |current, _| {
-            let changed = *current != nodes;
-            *current = nodes;
+    pub fn submit(&self, view: View) {
+        *lock(&self.actions) = view.actions;
+        self.app.update_if(move |ui, _| {
+            let changed = ui.nodes != view.nodes;
+            ui.nodes = view.nodes;
             changed
         });
     }
 
+    /// Presses come before the end of the window, in the order they happened. A press names its
+    /// button by key and gets that button's action in the newest view, so quick clicks survive a
+    /// view change in between. A press on a button that is gone is dropped.
     pub fn next(&self, limit: Option<Duration>) -> Next {
         let start = Instant::now();
-        let mut ending = lock(&self.signal.ending);
+        let mut inbox = lock(&self.signal.inbox);
         loop {
-            match &*ending {
-                Some(Ok(())) => return Next::Closed,
+            while let Some(key) = inbox.presses.pop_front() {
+                if let Some(&action) = lock(&self.actions).get(&key) {
+                    return Next::Pressed(action);
+                }
+            }
+            match &inbox.ending {
                 Some(Err(message)) => return Next::Failed(message.clone()),
+                Some(Ok(())) => return Next::Closed,
+                None if inbox.cancelled => return Next::Closed,
                 None => {}
             }
-            ending = match limit.map(|limit| limit.saturating_sub(start.elapsed())) {
-                None => self
-                    .signal
-                    .changed
-                    .wait(ending)
-                    .unwrap_or_else(PoisonError::into_inner),
+            let changed = &self.signal.changed;
+            inbox = match limit.map(|limit| limit.saturating_sub(start.elapsed())) {
+                None => changed.wait(inbox).unwrap_or_else(PoisonError::into_inner),
                 Some(Duration::ZERO) => return Next::TimedOut,
                 Some(left) => {
-                    let waited = self.signal.changed.wait_timeout(ending, left);
+                    let waited = changed.wait_timeout(inbox, left);
                     waited.unwrap_or_else(PoisonError::into_inner).0
                 }
             };
@@ -179,10 +236,102 @@ impl Session {
     }
 
     pub fn close(&self) {
+        self.signal.cancel();
         self.app.quit();
         if let Some(thread) = lock(&self.thread).take() {
             // `run_window` catches panics, so joining only fails if that guarantee is broken.
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::tests::Batch;
+
+    fn decode(batch: Batch) -> View {
+        view::decode(&batch.bytes()).unwrap()
+    }
+
+    fn rss_kib() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmRSS")).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    /// Clicks `key` once the window shows it, through Rune's own hit testing.
+    fn click(session: &Session, key: &'static str) {
+        let (done, wait) = mpsc::channel();
+        for _ in 0..500 {
+            let done = done.clone();
+            session.app.inspect(move |runtime| {
+                let _ = done.send(runtime.try_click(key).is_ok());
+            });
+            if wait.recv_timeout(Duration::from_secs(5)).unwrap() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("'{key}' never became clickable");
+    }
+
+    /// R-004 and W-008. Every cycle leaves a press unread while it closes, then checks that
+    /// neither the old handle nor the next window can see it.
+    #[test]
+    #[ignore = "opens windows; tests/interop/run.sh runs it in a private compositor"]
+    fn closing_during_input_never_reaches_another_window() {
+        let limit = Some(Duration::from_secs(5));
+        let mut old = Vec::new();
+        for cycle in 1..=100u32 {
+            let handle = open("BloodRune cycles".into(), (320.0, 200.0)).unwrap();
+            let session = get(handle).unwrap();
+            session.submit(decode(Batch::default().button("go", "Go")));
+            let start = Instant::now();
+            while session.app.gpu_adapter_info().is_none() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "no GPU in cycle {cycle}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(
+                session.next(Some(Duration::ZERO)),
+                Next::TimedOut,
+                "{cycle}"
+            );
+            click(&session, "go");
+            assert_eq!(session.next(limit), Next::Pressed(0), "cycle {cycle}");
+
+            // The same button may move in the view between the click and its delivery.
+            click(&session, "go");
+            session.submit(decode(
+                Batch::default().button("new", "New").button("go", "Go"),
+            ));
+            assert_eq!(session.next(limit), Next::Pressed(1), "cycle {cycle}");
+
+            click(&session, "go");
+            take(handle).unwrap().close();
+            assert_eq!(session.next(limit), Next::Closed, "cycle {cycle}");
+            old.push(handle);
+            for &handle in &old {
+                assert!(matches!(get(handle), Err((Status::StaleHandle, _))));
+            }
+            if cycle == 1 || cycle % 20 == 0 {
+                eprintln!("cycle {cycle}: {} KiB RSS", rss_kib());
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_inbox_drops_new_presses_and_a_cancelled_one_drops_all() {
+        let signal = Signal::default();
+        for _ in 0..MAX_PRESSES + 5 {
+            signal.press("go".into());
+        }
+        assert_eq!(lock(&signal.inbox).presses.len(), MAX_PRESSES);
+        signal.cancel();
+        signal.press("go".into());
+        assert_eq!(signal.take_presses(), []);
     }
 }
