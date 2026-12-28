@@ -1,0 +1,19 @@
+/// The smallest BloodRune program: a title and a label, both from Blood.
+namespace window
+
+struct Greeting { name: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bloodrune.Bridge } {
+        let greeting = Greeting { name: "Blood" }
+        try {
+            bloodrune.run("BloodRune window", 480.0, 240.0, greeting, { g, mut v =>
+                v.text("Hello from ${g.name}")
+            })?
+            std.sys.Stdio.eprintln("window closed")
+            0
+        } catch {
+            e => { std.sys.Stdio.eprintln("window: ${e.message}"); 1 }
+        }
+    }
+}

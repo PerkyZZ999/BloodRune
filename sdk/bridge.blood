@@ -1,0 +1,51 @@
+namespace bloodrune
+
+/// The bridge ABI this package was written for; `bloodrune_open` refuses any other.
+priv const ABI_VERSION: u32 = 1
+
+/// `Bridge.next` timeout that waits until something happens.
+priv const WAIT_FOREVER: u32 = 0xffffffff
+
+/// The linked Rune bridge. Programs provide it in `main`, and only this package calls it.
+pub extern service Bridge {
+    fn open(abi: u32, title: [u8], width: f32, height: f32, mut out: HandleOut) -> i32 = "bloodrune_open"
+    fn submit(handle: u64, batch: [u8]) -> i32 = "bloodrune_submit"
+    fn next(handle: u64, timeout_ms: u32) -> i32 = "bloodrune_next"
+    fn close(handle: u64) -> i32 = "bloodrune_close"
+    fn last_error(mut out: [u8]) -> u64 = "bloodrune_last_error"
+}
+
+@repr(C) @derive(Copy) pub struct HandleOut { pub handle: u64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    /// The linked bridge was built for another version of this package.
+    AbiMismatch
+    /// The title, size or view was refused.
+    Invalid
+    /// Rune could not create or keep the window.
+    Window
+    /// The bridge failed internally.
+    Internal
+}
+
+@derive(Show)
+pub struct Error { pub kind: ErrorKind, pub message: str }
+
+/// Turns a negative bridge status into an `Error` with the bridge's own message.
+priv fn check(status: i32) -> i32 needs { Bridge } fails { Error } {
+    if status >= 0 { return status }
+    let kind = match status {
+        -1 => ErrorKind.AbiMismatch
+        -3 | -4 => ErrorKind.Invalid
+        -5 => ErrorKind.Window
+        _ => ErrorKind.Internal
+    }
+    fail Error { kind, message: last_error() }
+}
+
+priv fn last_error() -> str needs { Bridge } {
+    let text: Vec<u8> = Vec.filled(1024, 0)
+    let len = Bridge.last_error(mut text.items.slice_mut(0, 1024))
+    std.text.from_utf8_lossy(text[0..std.num.min(len, 1024)])
+}

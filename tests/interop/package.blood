@@ -1,0 +1,5 @@
+Package {
+    name: "interop"
+    entry: "interop.main"
+    deps: [Dep { name: "bloodrune", source: .Path { path: "../../sdk" }, allow_ffi: true }]
+}

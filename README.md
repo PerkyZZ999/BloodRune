@@ -1,0 +1,72 @@
+# BloodRune
+
+Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
+
+**Status: early development, Linux only.** A Blood program can open a native Rune window with a title and text. Buttons, input and headless testing are next. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
+
+```blood
+bloodrune.run("BloodRune window", 480.0, 240.0, greeting, { g, mut v =>
+    v.text("Hello from ${g.name}")
+})?
+```
+
+The whole program is [examples/window/main.blood](examples/window/main.blood).
+
+## Build and run
+
+You need x86-64 Linux with a Vulkan driver, `curl`, Clang 16+, and Cargo with Rust 1.99+. The first setup downloads the pinned Blood compiler and compiles Rune, which takes several minutes. Everything stays in this folder and Cargo's cache.
+
+```bash
+scripts/setup.sh
+```
+
+```bash
+.work/toolchain/blood-0.0.25/blood run window.main
+```
+
+Tests:
+
+```bash
+.work/toolchain/blood-0.0.25/blood test
+```
+
+```bash
+CARGO_TARGET_DIR=.work/target cargo test --locked --release --lib --manifest-path bridge/Cargo.toml
+```
+
+```bash
+tests/interop/run.sh
+```
+
+The last one opens real windows in a private virtual KWin session. It also needs `kwin_wayland`, `dbus-run-session`, `busctl`, `spectacle` and ImageMagick.
+
+## Use it from your own project
+
+Blood requires path packages to be real folders inside your workspace, so add this repository as a Git submodule or a plain clone (not a symlink), and run its `scripts/setup.sh`. Then list the SDK in your `workspace.blood`:
+
+```blood
+Workspace { members: ["myapp", "bloodrune/sdk"] }
+```
+
+and depend on it in `myapp/package.blood`:
+
+```blood
+deps: [Dep { name: "bloodrune", source: .Path { path: "../bloodrune/sdk" }, allow_ffi: true }]
+```
+
+A Git dependency does not work, because the compiled bridge is not committed.
+
+## Project documents
+
+1. Read [the brief](docs/project/BRIEF.md) and [current state](docs/project/STATE.md).
+2. Review [requirements](docs/project/REQUIREMENTS.md) and [locked decisions](docs/project/DECISIONS.md).
+3. Check [architecture](docs/project/ARCHITECTURE.md), [roadmap](docs/project/ROADMAP.md) and [work items](docs/project/WORK_ITEMS.md).
+4. Record actual results in [validation](docs/project/VALIDATION.md).
+
+Use [greenfield-project-workflow](https://github.com/PerkyZZ999/greenfield-project-workflow). Plans are drafts until recorded as confirmed in the decision log.
+
+Launch with [the kickoff prompt](BloodRune_Kickoff.md). On the HP ZBook, read [its guide](docs/project/ZBOOK.md) before compiling. On a new machine, follow [resuming on another machine](docs/project/STATE.md#resuming-on-another-machine).
+
+## License
+
+[MIT](LICENSE). Binaries you distribute also contain Rune and its dependencies, whose notices must be included.

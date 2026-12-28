@@ -1,0 +1,4 @@
+/.work/
+target/
+/sdk/vendor/
+/examples/*/build/

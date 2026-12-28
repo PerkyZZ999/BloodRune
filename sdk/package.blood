@@ -1,0 +1,9 @@
+Package {
+    name: "bloodrune"
+    caps: []
+    ffi: Ffi {
+        symbols: ["bloodrune_*"]
+        // Built by scripts/setup.sh. gcc_s and m are what Rust's standard library needs.
+        common: Link { libs: ["bloodrune_bridge", "gcc_s", "m"], lib_dirs: ["vendor/lib"] }
+    }
+}

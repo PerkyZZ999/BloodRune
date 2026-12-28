@@ -1,0 +1,35 @@
+[package]
+name = "bloodrune-bridge"
+description = "C ABI between the BloodRune Blood package and the Rune UI framework"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[lib]
+name = "bloodrune_bridge"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# D-004: move this pin only together with the Blood pin, and rerun the interop suite.
+rune = { git = "https://github.com/anomalyco/rune", rev = "7aa7e21baf3abe8b09524253974e731733eda5f4" }
+
+[workspace]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+# Every export contains panics, so the bridge must keep unwinding enabled.
+[profile.dev]
+panic = "unwind"
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+panic = "unwind"
+opt-level = 2
+codegen-units = 16

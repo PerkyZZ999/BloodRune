@@ -1,0 +1,62 @@
+# Validation log
+
+Host for all entries: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma on Wayland, Mesa 26.3.3. Rune selected the Intel HD Graphics 4600 over Vulkan. Blood 0.0.25 (`427981f4`), Rune `7aa7e21b`, rustc 1.101.0, Clang 23.1.7. Builds are debug builds up to V-09, and use the release bridge from V-10. Raw logs stay in `.work/`. Paths below are relative to the repository.
+
+## Gates
+
+| Date | Gate | Result |
+|---|---|---|
+| 2026-12-28 | Intake | Pass. Repository was empty apart from the kit, no `AGENTS.md`, remote empty and SHA-256. State, profile and next action recorded |
+| 2026-12-28 | Idea | Pass. Owner approved the brief ("Approve all, use MIT") |
+| 2026-12-28 | Discovery | Pass, conditional go |
+| 2026-12-28 | Spec, decision lock | Pass. Owner approved the MVP boundary and D-001 to D-006, with MIT |
+| 2026-12-28 | Architecture | Pass. [ARCHITECTURE.md](ARCHITECTURE.md) follows the locks, slices are in the roadmap |
+| 2026-12-28 | Slice S1 | Pass for R-001, R-002, R-009 and R-010, on the evidence below |
+
+## Discovery evidence, 2026-12-28
+
+| ID | Check | Observed |
+|---|---|---|
+| V-01 | Stock Rune: `cargo build --locked -p hello` with 2 jobs, then `hello --snap off.png --tree off.json --settle` without display variables, then `hello` on the desktop | Built in 4 min 54 s. Headless: 640x400 PNG and tree. Native: window seen and captured. The 320x200 request opened noticeably larger, because Rune defaults to a 420x400 minimum size |
+| V-02 | Probe A: `blood test` against a small Rust library | 1 test passed: scalars, bytes with NUL, invalid UTF-8, short buffer, contained panic, callback state in `std.hot` |
+| V-03 | Linking | Absolute, relative and `$ORIGIN` rpaths are not usable for a project-local library. Shared needs `LD_LIBRARY_PATH`. Static works: 114 MB debug executable, about 3 s, runs from another directory |
+| V-04 | Probe C headless: `blood test` | 2 tests passed: click 0 to 1, keyboard 1 to 2, tree and PNG before and after, plus the failure paths of probe D |
+| V-05 | Probe C native, private virtual KWin, each cycle waits for a visible window and bound adapter | 100 open, click, close cycles, exit 0. RSS 181.6 MB at cycle 1, 190.4 MB at cycle 100. Compositor close request reached Blood, which exited cleanly. Also run once on the real desktop and captured |
+| V-06 | Upstream `cargo test --profile dev -p rune-embed --lib` | **26 passed, 4 failed.** `memo_with_hash` replaces key `embed:N` with `embed:m:N`, so click, focus and rect lookups miss. The probe looks nodes up by the replaced key |
+| V-07 | `rune-embed` source review | No virtual rows, scroll events, images, icons, key handlers or motion |
+| V-08 | Separate SDK and consumer packages, `blood check` and run | Consumer has no foreign declarations. Three clicks gave count 3, with a service used in the handler |
+| V-09 | Trap inside a handler | Exit 101 with Blood file and line, no hang |
+
+### Failures found and resolved
+
+- The first native run exited 0 without Blood's teardown message. Rune's default quit calls `_exit(0)`. Fixed in the probe with `rune::orderly_exit()`.
+- The first native cycles clicked before the window was visible. The check now requires visibility and an adapter.
+
+### Unresolved
+
+- No physical mouse or keyboard input was exercised on the native window.
+- After the first quit, Rune's process-global watchdog prints "still quitting" every 3 s while later sessions run. Harmless in the probe, but it would confuse users who remount.
+- RSS grew about 9 MB over 100 cycles. Not yet known whether it is bounded.
+- Not measured: release builds, frame times, submit cost, X11, NVIDIA, other compositors.
+
+## Slice S1 evidence, 2026-12-28
+
+Production code. "Virtual KWin" means a real Wayland window in a private compositor, not the desktop.
+
+| ID | Check | Observed |
+|---|---|---|
+| V-10 | Clean copy of the sources in an empty folder: `scripts/setup.sh`, then `blood test`, then `tests/interop/run.sh` | Passed in 8 min 31 s with 6 jobs, including the compiler download. Cargo already had the crates cached |
+| V-11 | `cargo test --release --lib`, `cargo clippy`, `cargo fmt --check`; `blood check`, `blood test`, `blood lint` | 9 Rust and 3 Blood tests passed, no findings |
+| V-12 | `tests/interop/run.sh`, virtual KWin, about 8 s | Passed. Title reaches the compositor, label pixels are drawn, app and user close both return to Blood and `main` picks status 7, closing immediately after opening works, a trap in a view exits 101 with its source file, a wrong ABI makes no Wayland connection, no display gives a readable error and status 1 |
+| V-13 | Consumer outside this repository, `blood check` only | A real copy inside the workspace works. A symlink and a path outside the workspace are refused by Blood |
+
+### Failures found and resolved in S1
+
+- **Blank windows.** Every test passed while the label was missing on screen. A static link drops the constructor that registers Rune's paint and accessibility hooks. The same archive in a plain C program was blank too, and a pure Rust program was not. Fixed with `rune::ensure_el_hooks()`. The pixel check was confirmed to fail on the broken bridge (7% peak brightness) before the fix.
+- The first clean setup failed, because the Blood archive has no top-level folder. The script now unpacks into a versioned one.
+- The interop suite started desktop helpers that outlived it. Its private bus can no longer start services.
+
+### Not covered by S1
+
+- Physical mouse and keyboard input, X11, NVIDIA and other compositors.
+- Labels with the light theme are not checked on screen.

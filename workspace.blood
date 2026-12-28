@@ -1,0 +1,4 @@
+Workspace {
+    members: ["sdk", "examples/window", "tests/interop"]
+    toolchain: "0.0.25"
+}
