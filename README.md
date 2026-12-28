@@ -2,7 +2,7 @@
 
 Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 
-**Status: early development, Linux only.** A Blood program can open a native Rune window with text and buttons, and react to clicks and the keyboard. Tests can drive the same program without a display. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
+**Status: early development, Linux only.** A Blood program can open a native Rune window with text, buttons, text fields, long lists and progress bars, and react to input and to worker threads. Tests can drive the same program without a display. Names and signatures will change. See the [validation log](docs/project/VALIDATION.md) for what was and was not tested.
 
 ```blood
 fn view(c: Counter, mut v: bloodrune.View<Msg>) {
@@ -16,7 +16,7 @@ fn view(c: Counter, mut v: bloodrune.View<Msg>) {
 bloodrune.run("BloodRune counter", 360.0, 200.0, mut state, view, update)?
 ```
 
-The whole program is [examples/counter/main.blood](examples/counter/main.blood). [examples/window/main.blood](examples/window/main.blood) is the smallest one.
+The whole program is [examples/counter/main.blood](examples/counter/main.blood). [examples/window/main.blood](examples/window/main.blood) is the smallest one, and [examples/archive](examples/archive/main.blood) searches 100,000 entries and runs a cancellable background job.
 
 ## Build and run
 

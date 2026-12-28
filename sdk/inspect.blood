@@ -10,6 +10,11 @@ pub fn Window.click<Msg>(w: Window<Msg>, key: str) needs { Bridge } fails { Erro
     let _ = check(Bridge.click(w.handle, key))?
 }
 
+/// Turn the wheel `dy` points down over the element with `key`; a negative `dy` scrolls up.
+pub fn Window.scroll<Msg>(w: Window<Msg>, key: str, dy: f32) needs { Bridge } fails { Error } {
+    let _ = check(Bridge.scroll(w.handle, key, dy))?
+}
+
 /// Press and release `key`.
 pub fn Window.press<Msg>(w: Window<Msg>, key: Key) needs { Bridge } fails { Error } {
     let shown = std.text.show(key)
@@ -39,7 +44,11 @@ pub fn Window.audit<Msg>(w: Window<Msg>) -> str needs { Bridge } fails { Error }
 priv fn capture(handle: u64, what: u32) -> Vec<u8> needs { Bridge } fails { Error } {
     let out = SizeOut {}
     let _ = check(Bridge.capture(handle, what, mut out))?
-    let bytes: Vec<u8> = Vec.filled(out.size, 0)
-    let _ = check(Bridge.captured(handle, mut bytes.items.slice_mut(0, out.size)))?
+    captured(handle, out.size)?
+}
+
+priv fn captured(handle: u64, size: u64) -> Vec<u8> needs { Bridge } fails { Error } {
+    let bytes: Vec<u8> = Vec.filled(size, 0)
+    let _ = check(Bridge.captured(handle, mut bytes.items.slice_mut(0, size)))?
     bytes
 }

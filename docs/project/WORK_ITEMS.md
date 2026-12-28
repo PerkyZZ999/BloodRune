@@ -1,6 +1,6 @@
 # Work items
 
-S1 to S3 are complete, with evidence in [VALIDATION.md](VALIDATION.md). S4 is next.
+S1 to S4 are complete, with evidence in [VALIDATION.md](VALIDATION.md). S5 is next.
 
 ## S1 Run a native Blood window
 
@@ -29,10 +29,10 @@ S1 to S3 are complete, with evidence in [VALIDATION.md](VALIDATION.md). S4 is ne
 
 ## S4 Browse a synthetic archive
 
-- [ ] W-011 Implement virtual rows, search input, stable selection and theme tokens. (R-006)
-- [ ] W-012 Test: filtering and scrolling cannot activate a recycled row’s previous item. (R-006)
-- [ ] W-013 Add bounded progress delivery and cancellation to the example. (R-007)
-- [ ] W-014 Test: queued progress never overwrites a terminal cancellation. (R-007)
+- [x] W-011 Implement virtual rows, search input, stable selection and theme tokens. (R-006)
+- [x] W-012 Test: filtering and scrolling cannot activate a recycled row’s previous item. (R-006)
+- [x] W-013 Add bounded progress delivery and cancellation to the example. (R-007)
+- [x] W-014 Test: queued progress never overwrites a terminal cancellation. (R-007)
 
 ## S5 Verify the consumer handoff
 

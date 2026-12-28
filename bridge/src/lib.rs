@@ -19,7 +19,7 @@ use session::{Capture, Mode, Next};
 
 /// Bump on any change to an exported signature, status value or view encoding. The Blood package
 /// declares the version it was written for and [`bloodrune_open`] refuses any other.
-const ABI_VERSION: u32 = 3;
+const ABI_VERSION: u32 = 4;
 
 /// Timeout value for [`bloodrune_next`] that waits until something happens.
 const WAIT_FOREVER: u32 = u32::MAX;
@@ -31,6 +31,9 @@ enum Status {
     TimedOut = 1,
     Closed = 2,
     Pressed = 3,
+    Changed = 4,
+    Scrolled = 5,
+    Woken = 6,
     AbiMismatch = -1,
     StaleHandle = -2,
     InvalidArgument = -3,
@@ -174,35 +177,64 @@ pub unsafe extern "C" fn bloodrune_submit(handle: u64, batch: *const u8, len: us
         let session = session::get(handle)?;
         // SAFETY: forwarded from this function's contract.
         let batch = unsafe { bytes(batch, len)? };
-        session.submit(view::decode(batch).map_err(|e| (Status::InvalidView, e))?);
+        session.submit(view::decode(batch).map_err(|e| (Status::InvalidView, e))?)?;
         Ok(Status::Ok)
     })
 }
 
-/// Waits up to `timeout_ms` (`u32::MAX`: no limit) and returns `Pressed`, `TimedOut` or `Closed`,
-/// or `WindowFailed` when Rune could not create or keep the window. `Pressed` writes the button's
-/// number in the newest submitted view to `action`.
+/// Details of an event.
+#[repr(C)]
+#[derive(Default)]
+pub struct Event {
+    /// The item's number among those of its sort in the newest submitted view.
+    number: u32,
+    /// `Scrolled`: the first row the list needs.
+    first: u32,
+    /// `Scrolled`: how many rows it needs. `Changed`: the size of the new text in bytes, to copy
+    /// with [`bloodrune_captured`].
+    size: u32,
+}
+
+/// Waits up to `timeout_ms` (`u32::MAX`: no limit) and returns `Pressed`, `Changed`, `Scrolled`,
+/// `Woken`, `TimedOut` or `Closed`, or `WindowFailed` when Rune could not create or keep the
+/// window. The first three fill in `event`.
 ///
 /// # Safety
-/// `action` must point to a writable `u32`.
+/// `event` must point to a writable [`Event`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn bloodrune_next(handle: u64, timeout_ms: u32, action: *mut u32) -> i32 {
+pub unsafe extern "C" fn bloodrune_next(handle: u64, timeout_ms: u32, event: *mut Event) -> i32 {
     export(|| {
         let session = session::get(handle)?;
-        if action.is_null() {
-            return Err((Status::InvalidArgument, "null action output".into()));
+        if event.is_null() {
+            return Err((Status::InvalidArgument, "null event output".into()));
         }
         let limit = (timeout_ms != WAIT_FOREVER).then(|| Duration::from_millis(timeout_ms.into()));
-        match session.next(limit) {
-            Next::TimedOut => Ok(Status::TimedOut),
-            Next::Closed => Ok(Status::Closed),
-            Next::Failed(message) => Err((Status::WindowFailed, message)),
-            Next::Pressed(number) => {
-                // SAFETY: checked non-null above; the caller guarantees it is writable.
-                unsafe { action.write(number) };
-                Ok(Status::Pressed)
-            }
-        }
+        let (status, number, first, size) = match session.next(limit) {
+            Next::TimedOut => return Ok(Status::TimedOut),
+            Next::Closed => return Ok(Status::Closed),
+            Next::Woken => return Ok(Status::Woken),
+            Next::Failed(message) => return Err((Status::WindowFailed, message)),
+            Next::Pressed(number) => (Status::Pressed, number, 0, 0),
+            Next::Scrolled(number, first, count) => (Status::Scrolled, number, first, count),
+            Next::Changed(number, text) => (Status::Changed, number, 0, session.hold(text) as u32),
+        };
+        let details = Event {
+            number,
+            first,
+            size,
+        };
+        // SAFETY: checked non-null above; the caller guarantees it is writable.
+        unsafe { event.write(details) };
+        Ok(status)
+    })
+}
+
+/// Makes [`bloodrune_next`] return `Woken` in every open window. Callable from any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn bloodrune_wake() -> i32 {
+    export(|| {
+        session::wake_all();
+        Ok(Status::Ok)
     })
 }
 
@@ -216,6 +248,23 @@ pub unsafe extern "C" fn bloodrune_click(handle: u64, key: *const u8, len: usize
         let session = session::get(handle)?;
         // SAFETY: forwarded from this function's contract.
         session.click(unsafe { string("key", key, len)? })?;
+        Ok(Status::Ok)
+    })
+}
+
+/// Turns the wheel `dy` points down over the element with the given key, and lets it settle.
+///
+/// # Safety
+/// `key` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bloodrune_scroll(handle: u64, key: *const u8, len: usize, dy: f32) -> i32 {
+    export(|| {
+        let session = session::get(handle)?;
+        if !dy.is_finite() {
+            return Err((Status::InvalidArgument, format!("invalid distance {dy}")));
+        }
+        // SAFETY: forwarded from this function's contract.
+        session.scroll(unsafe { string("key", key, len)? }, dy)?;
         Ok(Status::Ok)
     })
 }
@@ -291,7 +340,7 @@ pub unsafe extern "C" fn bloodrune_capture(handle: u64, what: u32, len: *mut u64
     })
 }
 
-/// Copies the newest capture into `out`, which must have exactly the size it reported.
+/// Copies the newest capture, or the text of the last `Changed` event, into `out`, which must have exactly the size it reported.
 ///
 /// # Safety
 /// `out` must point to `len` writable bytes that nothing else uses during the call.
@@ -353,7 +402,7 @@ mod tests {
         let (status, handle) = open(ABI_VERSION + 1, b"title", 100.0);
         assert_eq!((status, handle), (Status::AbiMismatch as i32, 0));
         assert!(
-            last_error().contains("expects bridge ABI 4"),
+            last_error().contains("expects bridge ABI 5"),
             "{}",
             last_error()
         );
@@ -381,7 +430,10 @@ mod tests {
     fn unknown_handles_are_stale_for_every_operation() {
         for handle in [0, 7, u64::MAX] {
             assert_eq!(unsafe { bloodrune_submit(handle, std::ptr::null(), 0) }, -2);
-            assert_eq!(unsafe { bloodrune_next(handle, 0, &mut 0) }, -2);
+            assert_eq!(
+                unsafe { bloodrune_next(handle, 0, &mut Event::default()) },
+                -2
+            );
             assert_eq!(unsafe { bloodrune_click(handle, std::ptr::null(), 0) }, -2);
             assert_eq!(
                 unsafe { bloodrune_keys(handle, 0, std::ptr::null(), 0) },

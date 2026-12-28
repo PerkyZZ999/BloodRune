@@ -1,10 +1,10 @@
 # BloodRune state
 
 - **Profile:** product (reusable public SDK; ABI and API shapes are costly to reverse)
-- **Phase:** 6, implementation. S1 to S3 complete, S4 next.
+- **Phase:** 6, implementation. S1 to S4 complete, S5 next.
 - **Goal:** Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 - **Decisions:** D-001 to D-006 locked by the owner on 2026-12-28, license MIT.
-- **Working now:** a Blood program shows labels, buttons, rows and columns, and gets typed messages from clicks and the keyboard. Tests drive the same program headlessly with clicks and keys, and read its tree, picture and accessibility audit.
+- **Working now:** a Blood program shows labels, buttons, rows and columns, and gets typed messages from clicks and the keyboard. Lists of 100,000 entries, text fields, themes, progress and messages from worker threads work too. Tests drive the same program headlessly with clicks and keys, and read its tree, picture and accessibility audit.
 - **Repository:** `main` on GitHub (PerkyZZ999/BloodRune, public), SHA-256 object format. Pushes need the owner's request.
 - **Local work area:** `.work/` (Git-ignored) holds the Blood toolchain, upstream checkouts, disposable probes, logs and the Cargo target directory.
 
@@ -27,4 +27,4 @@ Owner permissions so far: necessary downloads for this project need no separate 
 
 ## Next action
 
-S3 to S5 are approved to run in order without further questions, with a commit after each (owner, 2026-12-28). Start W-011: virtual rows, search input, stable selection and theme tokens.
+S3 to S5 are approved to run in order without further questions, with a commit after each (owner, 2026-12-28). Start W-015: paired Rune and BloodRune scenarios for the measurements.

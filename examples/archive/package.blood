@@ -1,0 +1,5 @@
+Package {
+    name: "archive"
+    entry: "archive.main"
+    deps: [Dep { name: "bloodrune", source: .Path { path: "../../sdk" }, allow_ffi: true }]
+}

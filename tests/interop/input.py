@@ -1,7 +1,8 @@
 """Sends real pointer and keyboard input to the KWin session on the current private bus, through
 the compositor's own libei interface, so it takes the same path as a physical device.
 
-Usage: input.py ACTION...   where ACTION is click:X,Y or key:EVDEV_CODE or sleep:SECONDS
+Usage: input.py ACTION...   where ACTION is click:X,Y or wheel:X,Y,NOTCHES or key:EVDEV_CODE or
+sleep:SECONDS
 """
 
 import ctypes
@@ -13,7 +14,7 @@ import time
 from gi.repository import Gio, GLib
 
 # Capabilities and event types from libei.h.
-POINTER, POINTER_ABSOLUTE, KEYBOARD, BUTTON = 1 << 0, 1 << 1, 1 << 2, 1 << 5
+POINTER, POINTER_ABSOLUTE, KEYBOARD, SCROLL, BUTTON = 1 << 0, 1 << 1, 1 << 2, 1 << 4, 1 << 5
 EVERY_DEVICE = 63  # KWin leaves the keyboard out when asked for less.
 SEAT_ADDED, DEVICE_RESUMED = 3, 8
 BTN_LEFT = 0x110
@@ -38,6 +39,7 @@ for name, result, *args in [
     ("ei_device_start_emulating", None, PTR, U32),
     ("ei_device_pointer_motion_absolute", None, PTR, F64, F64),
     ("ei_device_button_button", None, PTR, U32, ctypes.c_bool),
+    ("ei_device_scroll_discrete", None, PTR, ctypes.c_int32, ctypes.c_int32),
     ("ei_device_keyboard_key", None, PTR, U32, ctypes.c_bool),
     ("ei_device_frame", None, PTR, ctypes.c_uint64),
 ]:
@@ -66,7 +68,8 @@ while not (pointer and keyboard):
             # Variadic, ends with NULL.
             ei.ei_seat_bind_capabilities(
                 PTR(ei.ei_event_get_seat(event)),
-                INT(POINTER), INT(POINTER_ABSOLUTE), INT(KEYBOARD), INT(BUTTON), PTR(None))
+                INT(POINTER), INT(POINTER_ABSOLUTE), INT(KEYBOARD), INT(SCROLL), INT(BUTTON),
+                PTR(None))
         elif kind == DEVICE_RESUMED:
             device = ei.ei_device_ref(ei.ei_event_get_device(event))
             if ei.ei_device_has_capability(device, POINTER_ABSOLUTE):
@@ -92,6 +95,11 @@ for action in sys.argv[1:]:
         send(pointer, ei.ei_device_pointer_motion_absolute, *map(float, value.split(",")))
         send(pointer, ei.ei_device_button_button, BTN_LEFT, True)
         send(pointer, ei.ei_device_button_button, BTN_LEFT, False)
+    elif kind == "wheel":
+        x, y, notches = map(float, value.split(","))
+        send(pointer, ei.ei_device_pointer_motion_absolute, x, y)
+        # One notch is 120.
+        send(pointer, ei.ei_device_scroll_discrete, 0, int(notches * 120))
     elif kind == "key":
         send(keyboard, ei.ei_device_keyboard_key, int(value), True)
         send(keyboard, ei.ei_device_keyboard_key, int(value), False)

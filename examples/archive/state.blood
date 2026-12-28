@@ -1,0 +1,95 @@
+/// A searchable list of made-up archive entries, with a cancellable import. No part of this file
+/// knows about windows.
+namespace archive
+
+const ENTRIES: u64 = 100_000
+
+@derive(Copy, Eq)
+enum Order { Name, Size }
+
+struct Entry { id: u64, name: str, size: u64 }
+
+/// The import. `id` tells the runs apart, because messages of an old one can still be waiting.
+@derive(Copy, Eq, Show)
+enum Import {
+    Idle
+    Running { id: u64, percent: u64 }
+    Cancelled { id: u64 }
+    Finished { id: u64 }
+}
+
+struct Archive {
+    entries: Vec<Entry>
+    /// Indexes into `entries` that match the search, in display order.
+    shown: Vec<u64>
+    query: str = ""
+    order: Order = Order.Name
+    /// The ID of the chosen entry. It stays chosen while hidden by a search.
+    selected: Option<u64> = .None
+    import: Import = Import.Idle
+    runs: u64 = 0
+}
+
+enum Msg {
+    Search(str)
+    SortBy(Order)
+    Choose(u64)
+    Start
+    Cancel
+    /// From the worker.
+    Progress { id: u64, percent: u64 }
+}
+
+const KINDS: [str; 8] = ["ledger", "photo", "invoice", "letter", "map", "recording", "blueprint", "journal"]
+
+/// Entry `id` is always the same, so tests and measurements can rely on it.
+fn new_entry(id: u64) -> Entry {
+    // An odd multiplier visits every number once, which shuffles names against IDs.
+    let shuffled = id * 61_803 % 100_000
+    let digits = "${100_000 + shuffled}"
+    let tail: view str = digits[1..]
+    Entry { id, name: "${KINDS[shuffled % 8]}-$tail", size: id * 7_919 % 1_000_003 }
+}
+
+fn new_archive(count: u64) -> Archive {
+    let entries: Vec<Entry> = []
+    for id in 0..count { entries.push(new_entry(id)) }
+    let a = Archive { entries: move entries, shown: [] }
+    refresh(mut a)
+    a
+}
+
+/// Search and sort again.
+fn refresh(mut a: Archive) {
+    let shown: Vec<u64> = []
+    for i in 0..a.entries.len() {
+        if a.entries[i].name.contains(a.query) { shown.push(i) }
+    }
+    let by_size = a.order == Order.Size
+    shown.sort_by { x, y =>
+        let left = a.entries[x]
+        let right = a.entries[y]
+        if by_size { left.size.cmp(right.size) } else { left.name.cmp(right.name) }
+    }
+    a.shown = move shown
+}
+
+fn update(mut a: Archive, move msg: Msg) {
+    match move msg {
+        .Search(query) => { a.query = move query; refresh(mut a) }
+        .SortBy(order) => { a.order = order; refresh(mut a) }
+        .Choose(id) => a.selected = .Some(id)
+        .Start => {
+            if a.import is .Running { .. } { return }
+            a.runs += 1
+            a.import = Import.Running { id: a.runs, percent: 0 }
+        }
+        .Cancel => { if a.import is .Running { id, .. } { a.import = Import.Cancelled(id) } }
+        // Only the run on screen may move, so late progress cannot undo a cancellation.
+        .Progress { id, percent } => {
+            if a.import is .Running { id: running, .. } && running == id {
+                a.import = if percent >= 100 { Import.Finished(id) } else { Import.Running { id, percent } }
+            }
+        }
+    }
+}

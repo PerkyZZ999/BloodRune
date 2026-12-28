@@ -1,6 +1,6 @@
 # BloodRune architecture
 
-Follows the locked decisions in [DECISIONS.md](DECISIONS.md). Sections marked with a later slice describe the target, not the current code. S1 to S3 implement all of it except the rows and progress of S4.
+Follows the locked decisions in [DECISIONS.md](DECISIONS.md). Sections marked with a later slice describe the target, not the current code. S1 to S4 implement it.
 
 ## One process, two threads
 
@@ -23,6 +23,12 @@ Blood owns the state and the loop. Rust owns every Rune object. Data is copied a
 4. Close stops delivery, discards queued input, quits Rune through its orderly path, joins the UI thread and invalidates the handle. Control returns to Blood.
 
 Rune's default quit calls `_exit(0)`. The bridge must call `rune::orderly_exit()` before starting the loop, or Blood's cleanup never runs. It must also call `rune::ensure_el_hooks()`, because a static link drops the constructor that registers Rune's paint and accessibility hooks.
+
+## Text, lists and other threads
+
+- **Text fields.** Rune owns the text while the user types. Every edit has a number. Blood's value replaces the text only if Blood had read the newest edit when it made the view.
+- **Lists.** Rows are keyed by the entry's ID, and events name their item by key. A press therefore reaches the entry the user saw, or nothing.
+- **Workers.** `post` puts a message in a bounded Blood channel and wakes the window. The loop handles at most 64 of them before it looks at input again, then shows the view once. The channel closes with the window, which tells workers to stop.
 
 ## ABI
 
@@ -49,7 +55,7 @@ Use fixed-width fields, documented alignment and pointer-length pairs. Release m
 
 A Blood `.Path` dependency must be a real folder inside the consumer's workspace, and a fetched Git package cannot contain the built archive. Outside consumers therefore add this repository as a submodule or clone. The README has the steps.
 
-Keep widget styling in typed Blood tokens. Render visible rows plus bounded overscan through Rune's virtual rows. Avoid serializing the complete model per frame. A generator becomes useful only after two manually proven components reveal repeatable mappings.
+Keep widget styling in typed Blood tokens. A list holds only the rows on or near the screen. The bridge reports which rows it needs and Blood sends them, so the complete model never crosses the ABI. A generator becomes useful only after two manually proven components reveal repeatable mappings.
 
 ## Test strategy
 

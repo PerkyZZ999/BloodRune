@@ -11,6 +11,7 @@ if [ "${1:-}" != --inside ]; then
     mkdir -p .work/interop
     "$blood" build interop.main -o .work/interop/interop || exit 1
     "$blood" build counter.main -o .work/interop/counter || exit 1
+    "$blood" build archive.main -o .work/interop/archive || exit 1
     export CARGO_TARGET_DIR=$PWD/.work/target
     cargo test --locked --release --lib --no-run --manifest-path bridge/Cargo.toml || exit 1
     # Set before the private bus starts, so nothing in it touches the real session.
@@ -93,20 +94,22 @@ peak=$(magick "$out/label.png" -gravity center -crop 200x80+0+10 -colorspace gra
     -format '%[fx:int(100*maxima)]' info: 2>/dev/null)
 if [ "${peak:-0}" -ge 60 ]; then echo "ok   label is drawn"; else fail close-by-user "no label, peak brightness ${peak:-unknown}%"; fi
 
-# counter NAME COUNT ACTION...: sends input to the counter example and checks its final count.
-counter() {
-    local name=$1 want=$2
-    shift 2
+# drive PROGRAM NAME WANT ACTION...: sends input to an example, closes its window and looks for WANT
+# in its output.
+drive() {
+    local program=$1 name=$2 want=$3
+    shift 3
     (
         sleep 1.5
         WAYLAND_DISPLAY=bloodrune-test /usr/bin/python3 tests/interop/input.py "$@" sleep:0.3
         shot "$name"
-        close_window "BloodRune counter" "$name"
+        close_window "BloodRune $program" "$name"
     ) >"$out/$name-input.log" 2>&1 &
-    bin=$out/counter scenario "" 0 "$name"
-    has "$name" "counter: closed at $want"
+    bin=$out/$program scenario "" 0 "$name"
+    has "$name" "$want"
     wait $!
 }
+counter() { drive counter "$1" "counter: closed at $2" "${@:3}"; }
 
 # The window is centered, so "Add one" and "Reset" are where the click coordinates say.
 add=462,378 reset=548,378 tab=15 enter=28 space=57
@@ -117,6 +120,13 @@ counter click-and-key 2 click:$add key:$enter
 counter keyboard-only 2 key:$tab key:$enter key:$space
 counter quick-clicks 5 click:$add click:$add click:$add click:$add click:$add
 counter reset 1 click:$add click:$add click:$reset click:$add
+
+# A search, a wheel turn, a chosen row, and an import that is cancelled while it runs. (R-006, R-007)
+# The "m" key is 50, "a" 30, "p" 25.
+drive archive archive-browse "archive: closed, Import.Idle, search 'map', Selected map-" \
+    click:500,75 key:50 key:30 key:25 sleep:0.2 wheel:500,400,20 sleep:0.5 click:500,400
+drive archive archive-cancel "archive: closed, Import.Cancelled" click:607,115 sleep:0.6 click:607,115
+drive archive archive-close "archive: closed, Import.Running" click:607,115 sleep:0.6
 
 # 100 windows closed with a press still waiting. (R-004)
 WAYLAND_DISPLAY=bloodrune-test timeout -k 2 60 cargo test --locked --release --lib \

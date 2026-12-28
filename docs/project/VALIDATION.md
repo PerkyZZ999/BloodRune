@@ -14,6 +14,7 @@ Host for V-01 to V-13: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma o
 | 2026-12-28 | Slice S1 | Pass for R-001, R-002, R-009 and R-010, on the evidence below |
 | 2026-12-28 | Slice S2 | Pass for R-004 and R-003, including the owner's manual check |
 | 2026-12-28 | Slice S3 | Pass for R-005 and R-011, on the evidence below |
+| 2026-12-28 | Slice S4 | Pass for R-006 and R-007, on the evidence below |
 
 ## Discovery evidence, 2026-12-28
 
@@ -112,3 +113,26 @@ Main PC, headless on the Arc B580 unless noted. ABI 3.
 
 - A machine without any GPU. Headless pictures need a Vulkan adapter, a software one included.
 - Byte-identical pictures across different GPUs or drivers. Compare trees there instead.
+
+## Slice S4 evidence, 2026-12-28
+
+Main PC, ABI 4. The archive example holds 100,000 made-up entries.
+
+| ID | Check | Observed |
+|---|---|---|
+| V-28 | Headless archive tests through `blood test` | At most 48 rows exist at five scroll positions, and the last entry can be reached and chosen. The selection stays on its entry through sorting, searching, and a search that hides it |
+| V-29 | Recycled rows (W-012) | A click that is still waiting while a search or a scroll puts other entries in its row chooses the clicked entry or nothing |
+| V-30 | Late progress (W-014) | Progress and completion queued behind a cancellation, or left over from an earlier run, change nothing. The test fails when the run ID check is removed. A real worker thread was cancelled while posting |
+| V-31 | Text fields | An answer to an older edit does not undo newer typing, tested in Rust |
+| V-32 | `tests/interop/run.sh`, virtual KWin, compositor input | Typing "map", 20 wheel notches and a click choose a "map" entry. An import is cancelled while it runs. Closing during an import stops the worker, exit 0 |
+| V-33 | Regression: 17 Rust and 16 Blood tests, lints, 100 close cycles | All passed |
+
+### Decided in S4
+
+- The bridge lays out only the rows Blood sends, at fixed heights, and asks for more. Rune's own `virtual_rows` calls back for every row's key on each change, which would need the whole model on the Rust side.
+
+### Not covered by S4
+
+- Rows of different heights, and lists taller than 16,777,216 points (about 600,000 rows of 28 points), which are refused.
+- Keyboard focus on a row is lost once it scrolls out of the rows that exist.
+- A quick jump shows empty rows until Blood answers, normally for a frame or two. Not measured yet.

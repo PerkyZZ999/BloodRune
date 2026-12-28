@@ -1,0 +1,170 @@
+namespace archive
+
+priv fn open(mut a: Archive) -> bloodrune.Window<Msg> needs { bloodrune.Bridge } fails { bloodrune.Error } {
+    let w: bloodrune.Window<Msg> = bloodrune.Window.headless(560.0, 640.0)?
+    errdefer bloodrune.Window.close(move w)
+    w.pump(mut a, view, update)?
+    w
+}
+
+/// List rows that exist on screen, counted by their size label.
+priv fn mounted(tree: str) -> u64 { tree.split(" bytes\"").len() - 1 }
+
+test "a hundred thousand entries mount only the rows near the viewport" {
+    provide { bloodrune.Bridge } {
+        let a = new_archive(ENTRIES)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        assert a.shown.len() == ENTRIES
+        for _ in 0..5 {
+            let rows = mounted(w.tree()?)
+            // A 640 point window shows at most 23 rows, plus 12 on each side.
+            assert rows >= 10 && rows <= 48
+            w.scroll("entries", 400_000.0)?
+            w.pump(mut a, view, update)?
+        }
+        assert w.audit()? == ""
+    }
+}
+
+test "scrolling to the end shows the last entry" {
+    provide { bloodrune.Bridge } {
+        let a = new_archive(ENTRIES)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        let last = a.shown[ENTRIES - 1]
+        assert !w.tree()?.contains(a.entries[last].name)
+        w.scroll("entries", 9_000_000.0)?
+        w.pump(mut a, view, update)?
+        w.click("entry-$last")?
+        w.pump(mut a, view, update)?
+        assert a.selected == .Some(last)
+    }
+}
+
+test "the selection follows the entry through sorting and searching" {
+    provide { bloodrune.Bridge } {
+        let a = new_archive(ENTRIES)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        let id = a.shown[3]
+        let name = a.entries[id].name.clone()
+        w.click("entry-$id")?
+        w.pump(mut a, view, update)?
+        w.click("by-size")?
+        w.pump(mut a, view, update)?
+        assert a.selected == .Some(id) && a.shown[3] != id
+        w.click("search")?
+        w.type_text(name)?
+        w.pump(mut a, view, update)?
+        assert a.query == name && a.shown.len() == 1 && a.shown[0] == id
+        assert a.selected == .Some(id) && w.tree()?.contains("Selected $name")
+        // A search that hides it does not lose it.
+        w.type_text("x")?
+        w.pump(mut a, view, update)?
+        assert a.shown.len() == 0 && a.selected == .Some(id)
+    }
+}
+
+test "a click never reaches the entry that took over the row" {
+    provide { bloodrune.Bridge } {
+        let a = new_archive(ENTRIES)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        // Clicked, but not handled yet, while a search puts other entries in every row.
+        w.click("entry-${a.shown[2]}")?
+        update(mut a, Msg.Search("photo-0"))
+        w.pump(mut a, view, update)?
+        assert a.selected.is_none()
+        // The same with scrolling, which reuses the rows for entries further down.
+        w.click("entry-${a.shown[2]}")?
+        let clicked = a.shown[2]
+        w.scroll("entries", 2_000.0)?
+        w.pump(mut a, view, update)?
+        assert a.selected == .Some(clicked)
+    }
+}
+
+test "late progress never undoes a cancellation" {
+    provide { bloodrune.Bridge } {
+        let a = new_archive(100)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        let mail: std.sync.Channel<Msg> = std.sync.Channel.new(16)
+        defer std.sync.Channel.release(move mail)
+        w.click("import")?
+        w.pump_mail(mut a, mail, view, update)?
+        assert bloodrune.post(mail, Msg.Progress { id: 1, percent: 30 })
+        w.pump_mail(mut a, mail, view, update)?
+        assert w.tree()?.contains("Importing, 30%")
+
+        // Progress and even completion are queued behind the cancellation.
+        w.click("cancel")?
+        w.pump_mail(mut a, mail, view, update)?
+        assert bloodrune.post(mail, Msg.Progress { id: 1, percent: 60 })
+        assert bloodrune.post(mail, Msg.Progress { id: 1, percent: 100 })
+        w.pump_mail(mut a, mail, view, update)?
+        assert a.import == Import.Cancelled(1) && w.tree()?.contains("Import cancelled")
+
+        // Nor can they touch the next run.
+        w.click("import")?
+        w.pump_mail(mut a, mail, view, update)?
+        assert bloodrune.post(mail, Msg.Progress { id: 1, percent: 100 })
+        w.pump_mail(mut a, mail, view, update)?
+        assert a.import == Import.Running { id: 2, percent: 0 }
+
+        // A closed window takes no more, and its worker is told so.
+        std.sync.Channel.close(mail)
+        assert !bloodrune.post(mail, Msg.Progress { id: 2, percent: 50 })
+    }
+}
+
+/// Chooses an entry and cancels while a real worker thread is posting progress.
+priv fn cancel_while_working(mut w: bloodrune.Window<Msg>, mut a: Archive, mail: std.sync.Channel<Msg>)
+    needs { bloodrune.Bridge, std.tasks.Tasks } fails { bloodrune.Error } {
+    let current = std.sync.Atomic.new(wanted_run(a))
+    scope {
+        let worker = fork { work(mail, current) }
+        defer std.tasks.Task.join_ok(move worker)
+        defer std.sync.Channel.close(mail)
+        while a.import is .Running { percent, .. } && percent < 5 { w.pump_mail(mut a, mail, view, update)? }
+        let chosen = a.shown[2]
+        w.click("entry-$chosen")?
+        w.click("cancel")?
+        w.pump_mail(mut a, mail, view, update)?
+        assert a.selected == .Some(chosen) && a.import == Import.Cancelled(1)
+    }
+}
+
+test "a worker thread reports progress while input is handled" {
+    provide { bloodrune.Bridge, std.tasks.PoolTasks } {
+        let a = new_archive(100)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        let mail: std.sync.Channel<Msg> = std.sync.Channel.new(4)
+        defer std.sync.Channel.release(move mail)
+        w.click("import")?
+        w.pump_mail(mut a, mail, view, update)?
+        cancel_while_working(mut w, mut a, mail)?
+        // Whatever the worker still managed to post changes nothing.
+        w.pump_mail(mut a, mail, view, update)?
+        assert a.import == Import.Cancelled(1)
+    }
+}
+
+test "themes and pictures" {
+    provide { bloodrune.Bridge } {
+        let a = new_archive(ENTRIES)
+        let w = open(mut a)?
+        defer bloodrune.Window.close(move w)
+        w.click("entry-${a.shown[1]}")?
+        w.pump(mut a, view, update)?
+        let dark = w.png()?
+        w.show({ mut v => { v.theme(.Dark)
+            view(a, mut v) } })?
+        assert w.png()? == dark
+        w.show({ mut v => { v.theme(.Light)
+            view(a, mut v) } })?
+        assert w.png()? != dark && w.audit()? == ""
+    }
+}

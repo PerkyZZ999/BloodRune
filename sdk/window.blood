@@ -1,12 +1,32 @@
 namespace bloodrune
 
-/// Collects what a window shows, top to bottom. `Msg` is what its buttons send.
-pub struct View<Msg> { priv items: std.bytes.Bytes, priv count: u32, priv msgs: Vec<Msg> }
+/// How text looks. Colors follow the theme.
+@derive(Copy, Eq, Show)
+pub enum TextStyle { Title, Body, Muted }
 
-priv fn new_view<Msg>() -> View<Msg> {
+@derive(Copy, Eq, Show)
+pub enum Theme { System, Light, Dark }
+
+/// The rows a list on screen needs, as the bridge last asked for them.
+priv struct Rows { key: str, first: u64, count: u64 }
+
+/// Rows a list gets before the bridge has asked for any. Enough for most windows.
+const FIRST_ROWS: u64 = 40
+
+/// Collects what a window shows, top to bottom. `Msg` is what its controls send.
+pub struct View<Msg> {
+    priv items: std.bytes.Bytes
+    priv count: u32
+    priv msgs: Vec<Msg>
+    priv changes: Vec<fn(move str) -> Msg>
+    priv lists: Vec<str>
+    priv rows: Vec<Rows>
+}
+
+priv fn new_view<Msg>(rows: Vec<Rows>) -> View<Msg> {
     let items = std.bytes.Bytes.new()
     items.push_u32_le(0)
-    View { items: move items, count: 0, msgs: [] }
+    View { items: move items, count: 0, msgs: [], changes: [], lists: [], rows: rows.clone() }
 }
 
 priv fn put_item<Msg>(mut v: View<Msg>, kind: u8) {
@@ -19,14 +39,75 @@ priv fn put_str<Msg>(mut v: View<Msg>, s: str) {
     v.items.push_str(s)
 }
 
+/// Use `theme` for the whole window. Without this it follows the system.
+pub fn View.theme<Msg>(mut v: View<Msg>, theme: Theme) {
+    put_item(mut v, 10)
+    v.items.push_byte(match theme { .System => 0, .Light => 1, .Dark => 2 })
+}
+
 /// Show a line of text.
-pub fn View.text<Msg>(mut v: View<Msg>, content: str) { v.label("", content) }
+pub fn View.text<Msg>(mut v: View<Msg>, content: str) { v.styled("", content, .Title) }
 
 /// Show a line of text under a `key` that stays the same while the text changes.
-pub fn View.label<Msg>(mut v: View<Msg>, key: str, content: str) {
+pub fn View.label<Msg>(mut v: View<Msg>, key: str, content: str) { v.styled(key, content, .Title) }
+
+/// Show a line of text with a `style`.
+pub fn View.styled<Msg>(mut v: View<Msg>, key: str, content: str, style: TextStyle) {
     put_item(mut v, 1)
     put_str(mut v, key)
     put_str(mut v, content)
+    v.items.push_byte(match style { .Title => 0, .Body => 1, .Muted => 2 })
+}
+
+/// Show a one-line text field holding `value`. Every edit sends `changed` of the whole new text.
+/// Keep that text in the state and pass it back here. `label` names the field and shows while it
+/// is empty.
+pub fn View.field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, changed: fn(move str) -> Msg) {
+    put_item(mut v, 6)
+    put_str(mut v, key)
+    put_str(mut v, label)
+    put_str(mut v, value)
+    v.changes.push(changed)
+}
+
+/// Show how far along something is, with `fraction` from 0 to 1.
+pub fn View.progress<Msg>(mut v: View<Msg>, key: str, label: str, fraction: f32) {
+    put_item(mut v, 9)
+    put_str(mut v, key)
+    put_str(mut v, label)
+    v.items.push_u32_le(fraction.to_bits())
+}
+
+/// Show a scrolling list of `count` rows, each `row_height` points tall. It fills the space that is
+/// left. `row` is called only for rows on or near the screen, and must add one `View.item`.
+pub fn View.list<Msg>(
+    mut v: View<Msg>, key: str, label: str, count: u64, row_height: f32,
+    row: (u64, mut View<Msg>) -> (),
+) {
+    let first: u64 = 0
+    let shown = FIRST_ROWS
+    for r in v.rows { if r.key == key { first = r.first; shown = r.count } }
+    first = std.num.min(first, count)
+    let end = std.num.min(first + shown, count)
+    put_item(mut v, 7)
+    put_str(mut v, key)
+    put_str(mut v, label)
+    v.items.push_u32_le(std.num.min(count, 0xffffffff).to_u32())
+    v.items.push_u32_le(row_height.to_bits())
+    v.items.push_u32_le(first.to_u32())
+    v.lists.push(key.clone())
+    for i in first..end { row(i, mut v) }
+    put_item(mut v, 5)
+}
+
+/// Show a list row that sends `msg` when chosen. Build `key` from the entry's own ID, never from
+/// its position, so that a click always reaches the entry the user saw.
+pub fn View.item<Msg>(mut v: View<Msg>, key: str, label: str, selected: bool, move msg: Msg) {
+    put_item(mut v, 8)
+    put_str(mut v, key)
+    put_str(mut v, label)
+    v.items.push_byte(if selected { 1 } else { 0 })
+    v.msgs.push(move msg)
 }
 
 /// Show a button that sends `msg` when clicked, or pressed with Space or Enter while focused.
@@ -53,10 +134,24 @@ pub fn View.col<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Event<Msg> { Message(Msg), Closed, TimedOut }
+pub enum Event<Msg> {
+    Message(Msg)
+    /// A list scrolled to rows it does not have. Show the view again.
+    Refresh
+    /// Another thread called `wake`, usually through `post`.
+    Woken
+    Closed
+    TimedOut
+}
 
-/// An open native window. Release it with `Window.close`, also after the user closed it.
-pub linear struct Window<Msg> { priv handle: u64, priv msgs: Vec<Msg> }
+/// An open window. Release it with `Window.close`, also after the user closed it.
+pub linear struct Window<Msg> {
+    priv handle: u64
+    priv msgs: Vec<Msg>
+    priv changes: Vec<fn(move str) -> Msg>
+    priv lists: Vec<str>
+    priv rows: Vec<Rows>
+}
 
 /// Open a window of `width` by `height` points. It appears shortly after this returns.
 pub fn Window.open<Msg: std.Storable>(title: str, width: f32, height: f32) -> Window<Msg> needs { Bridge } fails { Error } {
@@ -75,61 +170,133 @@ priv const HEADLESS: u32 = 1
 priv fn open_mode<Msg: std.Storable>(mode: u32, title: str, width: f32, height: f32) -> Window<Msg> needs { Bridge } fails { Error } {
     let out = HandleOut {}
     let _ = check(Bridge.open(ABI_VERSION, mode, title, width, height, mut out))?
-    Window { handle: out.handle, msgs: [] }
+    Window { handle: out.handle, msgs: [], changes: [], lists: [], rows: [] }
 }
 
 /// Replace the window's content. On failure the previous content stays.
 pub fn Window.show<Msg: std.Storable>(mut w: Window<Msg>, view: (mut View<Msg>) -> ()) needs { Bridge } fails { Error } {
-    let v: View<Msg> = new_view()
+    let v: View<Msg> = new_view(w.rows)
     view(mut v)
     v.items.put_u32_le(0, v.count)
     let _ = check(Bridge.submit(w.handle, v.items.view_of()))?
-    let View { msgs, .. } = move v
+    let View { msgs, changes, lists, .. } = move v
     w.msgs = move msgs
+    w.changes = move changes
+    w.lists = move lists
 }
 
-/// Wait up to `timeout_ms` for a button press or for the window to close.
-pub fn Window.wait<Msg: std.Clone + std.Storable>(w: Window<Msg>, timeout_ms: u32) -> Event<Msg> needs { Bridge } fails { Error } {
-    let out = ActionOut {}
-    match check(Bridge.next(w.handle, timeout_ms, mut out))? {
+/// Wait up to `timeout_ms` for something to happen.
+pub fn Window.wait<Msg: std.Clone + std.Storable>(mut w: Window<Msg>, timeout_ms: u32) -> Event<Msg> needs { Bridge } fails { Error } {
+    let out = EventOut {}
+    let status = check(Bridge.next(w.handle, timeout_ms, mut out))?
+    // The bridge numbers the controls of the last accepted view, the one these lists belong to.
+    let number = out.number.to_u64()
+    match status {
         1 => .TimedOut
         2 => .Closed
-        // The bridge numbers the buttons of the last accepted view, the one `msgs` belongs to.
-        _ => .Message(w.msgs[out.action.to_u64()].clone())
+        3 => .Message(w.msgs[number].clone())
+        4 => {
+            let text = std.text.from_utf8_lossy(captured(w.handle, out.size.to_u64())?)
+            let changed = w.changes[number]
+            .Message(changed(move text))
+        }
+        5 => {
+            let key = w.lists[number].clone()
+            w.rows.retain({ r => r.key != key })
+            w.rows.push(Rows { key: move key, first: out.first.to_u64(), count: out.size.to_u64() })
+            .Refresh
+        }
+        _ => .Woken
     }
 }
 
-/// Close the window if it is still open and wait until Rune has released it. Presses that were
-/// not read yet are discarded.
+/// Close the window if it is still open and wait until Rune has released it. Input that was not
+/// read yet is discarded.
 pub fn Window.close<Msg>(move w: Window<Msg>) needs { Bridge } {
     let Window { handle, .. } = move w
     let _ = Bridge.close(handle)
 }
 
-/// Show `view` of `state`, then handle every message that is already waiting. `run` does the same
-/// in a loop, so a test that calls this after each input exercises the whole program.
-pub fn Window.pump<S, Msg: std.Clone + std.Storable>(
+/// Send `msg` to the window that reads `mail`, from any thread. Waits while the channel is full.
+/// Returns false once the window has closed, which is the sign for a worker to stop.
+pub fn post<Msg: std.Portable>(mail: std.sync.Channel<Msg>, move msg: Msg) -> bool needs { Bridge } {
+    let sent = mail.send(move msg).is_ok()
+    let _ = Bridge.wake()
+    sent
+}
+
+/// Messages from other threads handled before the window looks at input again.
+const MAIL_BATCH: u64 = 64
+
+/// Pass what is waiting in `mail` to `update`. The view is shown once afterwards, not per message.
+priv fn read_mail<S, Msg: std.Portable>(mut state: S, mail: std.sync.Channel<Msg>, update: (mut S, move Msg) -> ()) needs { Bridge } {
+    for _ in 0..MAIL_BATCH {
+        match move mail.try_recv() {
+            .Ok(msg) => update(mut state, move msg)
+            .Err(_) => { return }
+        }
+    }
+    // There may be more. Asking for another wake lets waiting input go first.
+    let _ = Bridge.wake()
+}
+
+/// Handle one event and show the result. Returns false when there was none within `timeout_ms`, or
+/// when the window has closed.
+priv fn step<S, Msg: std.Clone + std.Storable + std.Portable>(
+    mut w: Window<Msg>, mut state: S, mail: std.sync.Channel<Msg>, timeout_ms: u32,
+    view: (S, mut View<Msg>) -> (), update: (mut S, move Msg) -> (),
+) -> bool needs { Bridge } fails { Error } {
+    match move w.wait(timeout_ms)? {
+        .Message(msg) => update(mut state, move msg)
+        .Refresh => {}
+        .Woken => read_mail(mut state, mail, update)
+        .Closed | .TimedOut => { return false }
+    }
+    w.show({ mut v => view(state, mut v) })?
+    true
+}
+
+/// Show `view` of `state`, then handle everything that is already waiting. `run` does the same in a
+/// loop, so a test that calls this after each input exercises the whole program.
+pub fn Window.pump<S, Msg: std.Clone + std.Storable + std.Portable>(
     mut w: Window<Msg>, mut state: S,
     view: (S, mut View<Msg>) -> (), update: (mut S, move Msg) -> (),
 ) needs { Bridge } fails { Error } {
+    let mail: std.sync.Channel<Msg> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move mail)
+    w.pump_mail(mut state, mail, view, update)?
+}
+
+/// `Window.pump` for a program that also reads `mail`.
+pub fn Window.pump_mail<S, Msg: std.Clone + std.Storable + std.Portable>(
+    mut w: Window<Msg>, mut state: S, mail: std.sync.Channel<Msg>,
+    view: (S, mut View<Msg>) -> (), update: (mut S, move Msg) -> (),
+) needs { Bridge } fails { Error } {
+    read_mail(mut state, mail, update)
     w.show({ mut v => view(state, mut v) })?
-    while w.wait(0)? is .Message(msg) {
-        update(mut state, move msg)
-        w.show({ mut v => view(state, mut v) })?
-    }
+    while step(mut w, mut state, mail, 0, view, update)? {}
 }
 
 /// Open a window showing `view` of `state`, pass each message to `update`, and return once the
 /// window is closed. `state` keeps its last value.
-pub fn run<S, Msg: std.Clone + std.Storable>(
+pub fn run<S, Msg: std.Clone + std.Storable + std.Portable>(
     title: str, width: f32, height: f32, mut state: S,
     view: (S, mut View<Msg>) -> (), update: (mut S, move Msg) -> (),
 ) needs { Bridge } fails { Error } {
+    let mail: std.sync.Channel<Msg> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move mail)
+    run_mail(title, width, height, mut state, mail, view, update)?
+}
+
+/// `run` for a program whose other threads `post` messages to `mail`. Give the channel a capacity,
+/// so a fast worker waits for the window. It is closed on return, which stops the workers.
+pub fn run_mail<S, Msg: std.Clone + std.Storable + std.Portable>(
+    title: str, width: f32, height: f32, mut state: S, mail: std.sync.Channel<Msg>,
+    view: (S, mut View<Msg>) -> (), update: (mut S, move Msg) -> (),
+) needs { Bridge } fails { Error } {
+    defer std.sync.Channel.close(mail)
     let w: Window<Msg> = Window.open(title, width, height)?
     defer Window.close(move w)
     w.show({ mut v => view(state, mut v) })?
-    while w.wait(WAIT_FOREVER)? is .Message(msg) {
-        update(mut state, move msg)
-        w.show({ mut v => view(state, mut v) })?
-    }
+    while step(mut w, mut state, mail, WAIT_FOREVER, view, update)? {}
 }

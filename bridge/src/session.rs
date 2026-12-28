@@ -1,6 +1,6 @@
 //! Open windows: the handle registry, and the UI thread behind each handle.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
@@ -9,24 +9,49 @@ use std::time::{Duration, Instant};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
 use rune::{App, AppHandle, AppSpec, FramePixels, KeyEvent, Runtime, Tx};
 
-use crate::view::{self, Actions, Ui, View};
+use crate::view::{self, Action, Actions, Ui, View};
 use crate::{Fallible, Status, panic_text};
 
-/// Presses waiting for the caller. Further ones are dropped, as nobody is reading them.
-const MAX_PRESSES: usize = 1024;
+/// Input waiting for the caller. Further input is dropped, as nobody is reading it.
+const MAX_INPUTS: usize = 1024;
+
+/// What the user did, by the key of the item.
+#[derive(Debug, PartialEq)]
+pub enum Input {
+    Press(Arc<str>),
+    /// The field's whole new text, and how many edits it has had.
+    Change {
+        key: Arc<str>,
+        text: String,
+        edit: u64,
+    },
+    /// A list needs these rows.
+    Scroll {
+        key: Arc<str>,
+        first: u32,
+        count: u32,
+    },
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Next {
     TimedOut,
     Pressed(u32),
+    /// The field's number and its text.
+    Changed(u32, String),
+    /// The list's number, and the first row and row count it needs.
+    Scrolled(u32, u32, u32),
+    Woken,
     Closed,
     Failed(String),
 }
 
 #[derive(Default)]
 struct Inbox {
-    /// Keys of pressed buttons, oldest first.
-    presses: VecDeque<Arc<str>>,
+    /// Oldest first.
+    inputs: VecDeque<Input>,
+    /// Another thread of the caller asked for attention.
+    woken: bool,
     /// The caller closed the session, so nothing more is delivered.
     cancelled: bool,
     /// How the UI thread ended; `None` while it runs.
@@ -41,12 +66,32 @@ pub struct Signal {
 }
 
 impl Signal {
-    pub fn press(&self, key: Arc<str>) {
+    /// Queues input. A newer request for the same list, and an edit right after another edit of
+    /// the same field, replace the older one, so neither can pile up.
+    pub fn push(&self, input: Input) {
         let mut inbox = lock(&self.inbox);
-        if !inbox.cancelled && inbox.presses.len() < MAX_PRESSES {
-            inbox.presses.push_back(key);
+        if inbox.cancelled {
+            return;
+        }
+        if let Input::Scroll { key, .. } = &input {
+            let same = |i: &Input| matches!(i, Input::Scroll { key: old, .. } if old == key);
+            inbox.inputs.retain(|i| !same(i));
+        }
+        if let Input::Change { key, .. } = &input
+            && let Some(Input::Change { key: last, .. }) = inbox.inputs.back()
+            && last == key
+        {
+            inbox.inputs.pop_back();
+        }
+        if inbox.inputs.len() < MAX_INPUTS {
+            inbox.inputs.push_back(input);
             self.changed.notify_all();
         }
+    }
+
+    pub fn wake(&self) {
+        lock(&self.inbox).woken = true;
+        self.changed.notify_all();
     }
 
     fn end(&self, result: Result<(), String>) {
@@ -57,13 +102,13 @@ impl Signal {
     fn cancel(&self) {
         let mut inbox = lock(&self.inbox);
         inbox.cancelled = true;
-        inbox.presses.clear();
+        inbox.inputs.clear();
         self.changed.notify_all();
     }
 
     #[cfg(test)]
-    pub fn take_presses(&self) -> Vec<Arc<str>> {
-        lock(&self.inbox).presses.drain(..).collect()
+    pub fn take(&self) -> Vec<Input> {
+        lock(&self.inbox).inputs.drain(..).collect()
     }
 }
 
@@ -84,8 +129,10 @@ pub struct Session {
     /// The newest capture, until the caller has copied it.
     captured: Mutex<Vec<u8>>,
     signal: Arc<Signal>,
-    /// The buttons of the newest submitted view.
+    /// The interactive items of the newest submitted view.
     actions: Mutex<Actions>,
+    /// The newest edit of each field that [`Session::next`] has returned.
+    seen: Mutex<HashMap<Arc<str>, u64>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -128,6 +175,17 @@ pub fn take(handle: u64) -> Fallible<Arc<Session>> {
     Ok(find(&mut slots, handle)?
         .take()
         .expect("find returns occupied slots"))
+}
+
+/// Makes [`Session::next`] return in every open window. Safe from any thread.
+pub fn wake_all() {
+    let sessions: Vec<_> = lock(&SLOTS)
+        .iter()
+        .filter_map(|s| s.session.clone())
+        .collect();
+    for session in sessions {
+        session.signal.wake();
+    }
 }
 
 fn insert(session: Arc<Session>) -> u64 {
@@ -191,6 +249,7 @@ pub fn open(title: String, size: (f32, f32), mode: Mode) -> Fallible<u64> {
         captured: Mutex::default(),
         signal,
         actions: Mutex::default(),
+        seen: Mutex::default(),
         thread: Mutex::new(Some(thread)),
     })))
 }
@@ -204,10 +263,7 @@ fn app(title: String, size: (f32, f32), signal: &Arc<Signal>) -> App<Ui> {
         min_size: Some(size),
         ..AppSpec::without_init(title, size, view::build)
     };
-    let ui = Ui {
-        nodes: Vec::new(),
-        signal: Arc::clone(signal),
-    };
+    let ui = Ui::new(Arc::clone(signal));
     // Rune would otherwise parse the host program's own command line.
     spec.with_state(ui).args(Vec::<String>::new())
 }
@@ -266,36 +322,46 @@ fn png(stepper: &mut HeadlessStepper<Ui>) -> Result<Vec<u8>, String> {
 }
 
 impl Session {
-    pub fn submit(&self, view: View) {
-        *lock(&self.actions) = view.actions;
-        let apply = move |ui: &mut Ui, _: &mut Tx| {
-            let changed = ui.nodes != view.nodes;
-            ui.nodes = view.nodes;
-            changed
-        };
+    pub fn submit(&self, mut view: View) -> Fallible<()> {
+        *lock(&self.actions) = std::mem::take(&mut view.actions);
+        let seen = lock(&self.seen).clone();
+        let apply = move |ui: &mut Ui, _: &mut Tx| ui.show(view, &seen);
         match &self.host {
-            Host::Native(app) => app.update_if(apply),
-            Host::Headless(jobs) => {
-                if let Some(jobs) = &*lock(jobs) {
-                    let _ = jobs.send(Box::new(|stepper| {
-                        stepper.runtime_mut().update_if(apply);
-                        stepper.runtime_mut().frame(0.0);
-                    }));
-                }
+            Host::Native(app) => {
+                app.update_if(apply);
+                Ok(())
             }
+            // Waiting for the layout makes a list's request for rows visible to the next call.
+            Host::Headless(_) => self.on_stepper(|stepper| {
+                stepper.runtime_mut().update_if(apply);
+                stepper.runtime_mut().frame(0.0);
+                stepper.runtime_mut().frame(0.0);
+            }),
         }
     }
 
-    /// Presses come before the end of the window, in the order they happened. A press names its
-    /// button by key and gets that button's action in the newest view, so quick clicks survive a
-    /// view change in between. A press on a button that is gone is dropped.
+    /// Input comes before the end of the window, in the order it happened. It names its item by
+    /// key and gets that item's number in the newest view, so quick clicks survive a view change
+    /// in between, and a click never reaches another item that took the same place. Input to an
+    /// item that is gone is dropped.
     pub fn next(&self, limit: Option<Duration>) -> Next {
         let start = Instant::now();
         let mut inbox = lock(&self.signal.inbox);
         loop {
-            while let Some(key) = inbox.presses.pop_front() {
-                if let Some(&action) = lock(&self.actions).get(&key) {
-                    return Next::Pressed(action);
+            while let Some(input) = inbox.inputs.pop_front() {
+                let (Input::Press(key) | Input::Change { key, .. } | Input::Scroll { key, .. }) =
+                    &input;
+                let action = lock(&self.actions).get(key).copied();
+                match (input, action) {
+                    (Input::Press(_), Some(Action::Press(number))) => return Next::Pressed(number),
+                    (Input::Change { key, text, edit }, Some(Action::Change(number))) => {
+                        lock(&self.seen).insert(key, edit);
+                        return Next::Changed(number, text);
+                    }
+                    (Input::Scroll { first, count, .. }, Some(Action::Scroll(number))) => {
+                        return Next::Scrolled(number, first, count);
+                    }
+                    _ => {}
                 }
             }
             match &inbox.ending {
@@ -303,6 +369,9 @@ impl Session {
                 Some(Ok(())) => return Next::Closed,
                 None if inbox.cancelled => return Next::Closed,
                 None => {}
+            }
+            if std::mem::take(&mut inbox.woken) {
+                return Next::Woken;
             }
             let changed = &self.signal.changed;
             inbox = match limit.map(|limit| limit.saturating_sub(start.elapsed())) {
@@ -375,6 +444,22 @@ impl Session {
         })?
     }
 
+    /// Turns the wheel over the element with `key` `dy` points down, and lets the scroll settle.
+    pub fn scroll(&self, key: String, dy: f32) -> Fallible<()> {
+        self.on_runtime(move |runtime| {
+            let (x, y) = runtime
+                .find(&key)
+                .ok_or_else(|| not_found(format!("cannot scroll '{key}': not on screen")))?;
+            runtime.wheel(x, y, -dy);
+            for _ in 0..240 {
+                if !runtime.frame(FRAME) {
+                    break;
+                }
+            }
+            Ok(())
+        })?
+    }
+
     pub fn keys(&self, keys: Vec<KeyEvent>) -> Fallible<()> {
         self.on_runtime(move |runtime| {
             for key in keys {
@@ -417,6 +502,13 @@ impl Session {
         }
         out.copy_from_slice(&std::mem::take(&mut *captured));
         Ok(())
+    }
+
+    /// Makes `text` the newest capture and returns its size in bytes.
+    pub fn hold(&self, text: String) -> usize {
+        let mut captured = lock(&self.captured);
+        *captured = text.into_bytes();
+        captured.len()
     }
 
     pub fn close(&self) {
@@ -468,7 +560,9 @@ mod tests {
         for cycle in 1..=100u32 {
             let handle = open("BloodRune cycles".into(), (320.0, 200.0), Mode::Native).unwrap();
             let session = get(handle).unwrap();
-            session.submit(decode(Batch::default().button("go", "Go")));
+            session
+                .submit(decode(Batch::default().button("go", "Go")))
+                .unwrap();
             let start = Instant::now();
             let Host::Native(app) = &session.host else {
                 unreachable!()
@@ -490,9 +584,8 @@ mod tests {
 
             // The same button may move in the view between the click and its delivery.
             click(&session, "go");
-            session.submit(decode(
-                Batch::default().button("new", "New").button("go", "Go"),
-            ));
+            let moved = Batch::default().button("new", "New").button("go", "Go");
+            session.submit(decode(moved)).unwrap();
             assert_eq!(session.next(limit), Next::Pressed(1), "cycle {cycle}");
 
             click(&session, "go");
@@ -509,14 +602,14 @@ mod tests {
     }
 
     #[test]
-    fn a_full_inbox_drops_new_presses_and_a_cancelled_one_drops_all() {
+    fn a_full_inbox_drops_new_input_and_a_cancelled_one_drops_all() {
         let signal = Signal::default();
-        for _ in 0..MAX_PRESSES + 5 {
-            signal.press("go".into());
+        for _ in 0..MAX_INPUTS + 5 {
+            signal.push(Input::Press("go".into()));
         }
-        assert_eq!(lock(&signal.inbox).presses.len(), MAX_PRESSES);
+        assert_eq!(lock(&signal.inbox).inputs.len(), MAX_INPUTS);
         signal.cancel();
-        signal.press("go".into());
-        assert_eq!(signal.take_presses(), []);
+        signal.push(Input::Press("go".into()));
+        assert_eq!(signal.take(), []);
     }
 }

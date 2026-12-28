@@ -1,16 +1,19 @@
 namespace bloodrune
 
 /// The bridge ABI this package was written for; `bloodrune_open` refuses any other.
-priv const ABI_VERSION: u32 = 3
+priv const ABI_VERSION: u32 = 4
 
 /// `Bridge.next` timeout that waits until something happens.
 priv const WAIT_FOREVER: u32 = 0xffffffff
 
 /// The linked Rune bridge. Programs provide it in `main`, and only this package calls it.
-pub extern service Bridge {
+/// Shareable: the bridge guards all its state with locks and keeps error text per thread.
+pub shareable extern service Bridge {
     fn open(abi: u32, mode: u32, title: [u8], width: f32, height: f32, mut out: HandleOut) -> i32 = "bloodrune_open"
     fn submit(handle: u64, batch: [u8]) -> i32 = "bloodrune_submit"
-    fn next(handle: u64, timeout_ms: u32, mut out: ActionOut) -> i32 = "bloodrune_next"
+    fn next(handle: u64, timeout_ms: u32, mut out: EventOut) -> i32 = "bloodrune_next"
+    fn wake() -> i32 = "bloodrune_wake"
+    fn scroll(handle: u64, key: [u8], dy: f32) -> i32 = "bloodrune_scroll"
     fn click(handle: u64, key: [u8]) -> i32 = "bloodrune_click"
     fn keys(handle: u64, named: u32, text: [u8]) -> i32 = "bloodrune_keys"
     fn capture(handle: u64, what: u32, mut out: SizeOut) -> i32 = "bloodrune_capture"
@@ -21,7 +24,7 @@ pub extern service Bridge {
 
 @repr(C) @derive(Copy) pub struct HandleOut { pub handle: u64 = 0 }
 
-@repr(C) @derive(Copy) pub struct ActionOut { pub action: u32 = 0 }
+@repr(C) @derive(Copy) pub struct EventOut { pub number: u32 = 0, pub first: u32 = 0, pub size: u32 = 0 }
 
 @repr(C) @derive(Copy) pub struct SizeOut { pub size: u64 = 0 }
 

@@ -6,7 +6,7 @@ test "a bridge with another ABI is refused with a readable error" {
         let refused = try { let _ = check(Bridge.open(ABI_VERSION + 1, HEADLESS, "title", 320.0, 200.0, mut out))?; "" } catch {
             e => { assert e.kind == ErrorKind.AbiMismatch; e.message.clone() }
         }
-        assert refused.contains("expects bridge ABI 4")
+        assert refused.contains("expects bridge ABI 5")
         assert out.handle == 0
     }
 }
@@ -20,7 +20,7 @@ test "an invalid window size is refused" {
 
 test "unknown handles are errors, not crashes" {
     provide { Bridge } {
-        let out = ActionOut {}
+        let out = EventOut {}
         assert Bridge.next(12345, 0, mut out) == -2
         assert Bridge.submit(12345, "") == -2
         assert Bridge.close(12345) == -2
