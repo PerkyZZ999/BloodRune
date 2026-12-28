@@ -53,7 +53,7 @@ Use fixed-width fields, documented alignment and pointer-length pairs. Release m
 - `tests/interop/` checks layout, lifetime, malformed inputs and version failures.
 - `bench/` measures the archive example against the same program in Rust.
 
-A Blood `.Path` dependency must be a real folder inside the consumer's workspace, and a fetched Git package cannot contain the built archive. Outside consumers therefore add this repository as a submodule or clone. The README has the steps.
+A Blood `.Path` dependency must be a real folder inside the consumer's workspace, and a fetched Git package cannot contain the built archive. Outside consumers therefore clone a release into their workspace. A submodule needs a parent repository with SHA-256 objects. The README has the steps.
 
 Keep widget styling in typed Blood tokens. A list holds only the rows on or near the screen. The bridge reports which rows it needs and Blood sends them, so the complete model never crosses the ABI. A generator becomes useful only after two manually proven components reveal repeatable mappings.
 

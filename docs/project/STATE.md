@@ -1,7 +1,7 @@
 # BloodRune state
 
 - **Profile:** product (reusable public SDK; ABI and API shapes are costly to reverse)
-- **Phase:** 6 complete, S1 to S5 done. Phase 7, release readiness, is next and needs the owner.
+- **Phase:** 6 complete, S1 to S5 done. Phase 7: first release candidate tagged.
 - **Goal:** Write native Rune applications in Blood while keeping Rust integration inside a reusable SDK.
 - **Decisions:** D-001 to D-006 locked by the owner on 2026-12-28, license MIT.
 - **Working now:** a Blood program shows labels, buttons, rows and columns, and gets typed messages from clicks and the keyboard. Lists of 100,000 entries, text fields, themes, progress and messages from worker threads work too. Tests drive the same program headlessly with clicks and keys, and read its tree, picture and accessibility audit.
@@ -27,4 +27,4 @@ Owner permissions so far: necessary downloads for this project need no separate 
 
 ## Next action
 
-Release gate, for the owner to decide: whether to tag a first release candidate, and whether to report the upstream problems. S1 to S5 are merged into `main` on GitHub. Nothing is tagged or released.
+`v0.1.0-rc.1` is tagged. Zypit, the first consumer, starts in its own repository. Collect what it runs into, then plan the next slice from that. Whether to report the upstream problems is still the owner's decision.

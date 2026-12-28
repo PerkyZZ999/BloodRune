@@ -77,10 +77,26 @@ On a Ryzen 7 5800XT with an Arc B580 both start in under 0.1 s, draw frames in a
 
 ## Use it from your own project
 
-Blood requires path packages to be real folders inside your workspace, so add this repository as a Git submodule or a plain clone (not a symlink), and run its `scripts/setup.sh`. Then list the SDK in your `workspace.blood`:
+Blood requires path packages to be real folders inside your workspace, not symlinks. Clone a release into your project, build it, and tell Git to ignore it:
+
+```bash
+git clone --branch v0.1.0-rc.1 https://github.com/PerkyZZ999/BloodRune.git bloodrune
+```
+
+```bash
+bloodrune/scripts/setup.sh
+```
+
+```bash
+echo /bloodrune/ >> .gitignore
+```
+
+A Git submodule works only if your own repository also uses SHA-256 objects, which is not Git's default. The setup puts the matching compiler in `bloodrune/.work/toolchain/blood-0.0.25/blood`.
+
+Then list the SDK in your `workspace.blood`:
 
 ```blood
-Workspace { members: ["myapp", "bloodrune/sdk"] }
+Workspace { members: ["myapp", "bloodrune/sdk"], toolchain: "0.0.25" }
 ```
 
 and depend on it in `myapp/package.blood`:

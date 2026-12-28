@@ -167,3 +167,12 @@ How to read it:
 
 - The ZBook and any other GPU. Run `bench/run.sh` there and compare only figures from the same host.
 - Input latency, and how long rows stay empty after a jump.
+
+## Release candidate v0.1.0-rc.1, 2026-12-28
+
+| ID | Check | Observed |
+|---|---|---|
+| V-37 | New project outside this repository, BloodRune cloned from GitHub and ignored by Git | Checks, passes its tests and builds |
+| V-38 | The same as a Git submodule | Works in a SHA-256 repository. Git refuses it in a SHA-1 one: "cannot add a submodule of a different hash algorithm". The README recommended submodules before this and now recommends a clone |
+
+The owner asked for the tag. It is a Git tag only, with no packaged download. The owner has not tried the archive example by hand.
