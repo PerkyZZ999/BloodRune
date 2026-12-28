@@ -1,6 +1,6 @@
 # Validation log
 
-Host for all entries: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma on Wayland, Mesa 26.3.3. Rune selected the Intel HD Graphics 4600 over Vulkan. Blood 0.0.25 (`427981f4`), Rune `7aa7e21b`, rustc 1.101.0, Clang 23.1.7. Builds are debug builds up to V-09, and use the release bridge from V-10. Raw logs stay in `.work/`. Paths below are relative to the repository.
+Host for V-01 to V-13: HP ZBook 15, i7-4700MQ, 30 GiB RAM, CachyOS, KDE Plasma on Wayland, Mesa 26.3.3. Rune selected the Intel HD Graphics 4600 over Vulkan. Blood 0.0.25 (`427981f4`), Rune `7aa7e21b`, rustc 1.101.0, Clang 23.1.7. Builds are debug builds up to V-09, and use the release bridge from V-10. Raw logs stay in `.work/`. Paths below are relative to the repository.
 
 ## Gates
 
@@ -60,3 +60,14 @@ Production code. "Virtual KWin" means a real Wayland window in a private composi
 
 - Physical mouse and keyboard input, X11, NVIDIA and other compositors.
 - Labels with the light theme are not checked on screen.
+
+## S1 repeated on the main PC, 2026-12-28
+
+A separate platform from the ZBook: Ryzen 7 5800XT (8 cores, 16 threads), 39 GiB RAM, Intel Arc B580 with Mesa 26.3.3, CachyOS with kernel 6.18.68, KDE Plasma 6.8.4 on Wayland. The only active display was a Sunshine virtual output at scale 1. rustc 1.100.1, Clang 23.1.7, same Blood and Rune pins, commit `1437366`.
+
+| ID | Check | Observed |
+|---|---|---|
+| V-14 | Fresh clone, `JOBS=12 scripts/setup.sh` | Passed in 2 min 47 s, including the compiler and Rune downloads |
+| V-15 | All Rust and Blood checks from README.md, plus `cargo clippy` and `cargo fmt --check` | 9 Rust and 3 Blood tests passed, no findings |
+| V-16 | `tests/interop/run.sh`, virtual KWin | All passed |
+| V-17 | `window.main` on the real desktop | Title and label visible in a capture. Rune picked the Arc B580 over Vulkan, the compositor's GPU. Closed through KWin as the title bar button would, exit 0. 71 MB RSS after 3 s |

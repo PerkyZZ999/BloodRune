@@ -8,7 +8,7 @@
 - **Repository:** `main` on GitHub (PerkyZZ999/BloodRune, public), SHA-256 object format. Pushes need the owner's request.
 - **Local work area:** `.work/` (Git-ignored) holds the Blood toolchain, upstream checkouts, disposable probes, logs and the Cargo target directory.
 
-- **Machine:** development moves from the HP ZBook 15 to the owner's main PC (CachyOS, x86-64) from 2026-12-28. All results in VALIDATION.md so far come from the ZBook. Nothing has run on the PC yet.
+- **Machine:** the owner's main PC (CachyOS, x86-64, Arc B580) since 2026-12-28. S1 passes there too (V-14 to V-17). Earlier results come from the HP ZBook 15.
 
 ## Resuming on another machine
 
@@ -18,7 +18,7 @@
 
 `.work/` is not in Git. The setup script recreates the compiler and bridge. Clone the upstream sources at the pins in DECISIONS.md when they are needed for reading. The disposable probes stay on the laptop; SPIKE.md holds their findings.
 
-Owner permissions so far: necessary downloads for this project need no separate approval and stay project-local. System-wide or driver changes, commits, pushes and upstream issues each need the owner's request or approval.
+Owner permissions so far: necessary downloads for this project need no separate approval and stay project-local. Work is committed at the end of each slice without asking (2026-12-28, see AGENTS.md). System-wide or driver changes, pushes and upstream issues each need the owner's request or approval.
 
 ## Open loops
 
@@ -28,4 +28,4 @@ Owner permissions so far: necessary downloads for this project need no separate 
 
 ## Next action
 
-On the main PC, repeat the S1 checks as described above. Then, once the owner approves S2, start W-005: buttons, layout and typed messages for the counter.
+S2 is approved. Start W-005: buttons, layout and typed messages for the counter.
