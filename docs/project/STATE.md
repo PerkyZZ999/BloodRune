@@ -27,4 +27,4 @@ Owner permissions so far: necessary downloads for this project need no separate 
 
 ## Next action
 
-Release gate, for the owner to decide: push and merge `s2-counter` to `main`, whether to tag a first release candidate, and whether to report the upstream problems. Nothing is pushed, tagged or published yet.
+Release gate, for the owner to decide: whether to tag a first release candidate, and whether to report the upstream problems. S1 to S5 are merged into `main` on GitHub. Nothing is tagged or released.
